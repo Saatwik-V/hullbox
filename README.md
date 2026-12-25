@@ -1,0 +1,122 @@
+# Hullbox
+
+A small Linux container runtime, written in C from raw system calls. No daemon, no
+dependencies beyond libc, about 4,900 lines.
+
+Hullbox does what `docker run` does at its core: it puts a program in its own
+namespaces, behind its own root file system, inside resource limits and a system-call
+filter, with its own network. It was built to understand that machinery, and to make the
+hard parts correct rather than merely working.
+
+```console
+$ sudo hullbox run --rm noble sh -c 'id; cat /proc/self/uid_map; mount -t tmpfs none /mnt'
+uid=0(root) gid=0(root) groups=0(root)
+         0     100000      65536
+mount: /mnt: permission denied.
+```
+
+Root inside the container is uid 100000 on the host. The program is `root` as far as it
+can tell, and cannot mount anything, load anything or reach the host.
+
+## What it does
+
+| Area | What Hullbox does |
+| --- | --- |
+| **Isolation** | User, mount, PID, UTS, IPC, network and cgroup namespaces, created in one `clone3` call. |
+| **User namespace** | Container root maps to an unprivileged host uid (100000, 65536 ids). Escaping the container gives you nothing on the host. |
+| **Root file system** | Layered images through overlayfs, `pivot_root`, a private `/dev`, `/proc` and `/sys`, dangerous `/proc` and `/sys` paths masked. Image paths are resolved with `openat2(RESOLVE_IN_ROOT)` so a hostile symlink cannot point a mount at the host. |
+| **System-call filter** | An *allow-list* seccomp filter (about 300 of the kernel's 373 calls on x86-64, readable in `src/seccomp-allow.txt`). Anything not listed fails with `EPERM`. Written as BPF by hand, no libseccomp. |
+| **Privileges** | Docker's default 14 capabilities, bounding set dropped, `no_new_privs` set. |
+| **Resource limits** | cgroup v2: `--memory`, `--pids`, `--cpus`. Out-of-memory kills are detected and reported. |
+| **Networking** | A bridge (`hullbox0`) with one veth pair per container, NAT for outbound traffic, `-p host:container` port publishing through nftables. |
+| **Terminal** | `-t` allocates a pseudo-terminal *inside* the container and relays it, with window-size changes. `exec -t` gives you a shell in a running container. |
+| **Images** | `import` a tar or directory, `commit` a container's changes as a new layer, `images`, `rmi`. Shares layers between images. |
+| **Lifecycle** | `run`, `exec`, `ps`, `logs -f`, `stop` (SIGTERM, then SIGKILL), `rm`, `inspect`, `doctor`. A tiny PID 1 forwards signals and reaps zombies. |
+
+There is no daemon. `hullbox run` *is* the container's monitor; with `-d` it detaches a
+copy of itself. State is plain files under `/var/lib/hullbox`.
+
+## Quick start (Ubuntu 24.04)
+
+```console
+$ sudo apt update
+$ sudo apt install build-essential iproute2 nftables busybox-static
+$ git clone https://github.com/Saatwik-V/hullbox && cd hullbox
+$ make
+$ sudo ./build/hullbox doctor
+```
+
+`doctor` checks the kernel features Hullbox needs and says what is missing. Then:
+
+```console
+$ tools/mkimage-busybox.sh busybox.tar
+$ sudo ./build/hullbox import busybox.tar busybox
+$ sudo ./build/hullbox run --rm busybox echo hello
+hello
+```
+
+A web server with limits and a published port:
+
+```console
+$ sudo ./build/hullbox run -d --name web -p 8080:80 --memory 64m --pids 100 --cpus 0.5 \
+      busybox sh -c 'mkdir -p /www; echo "hello from hullbox" > /www/index.html; exec httpd -f -p 80 -h /www'
+$ sudo ./build/hullbox ps
+ID            NAME   IMAGE    STATUS    IP          MEMORY         COMMAND
+0e32cbbe4a7b  web    busybox  running   10.88.0.2   604.0K / 64.0M sh -c mkdir -p /www; ...
+$ curl http://127.0.0.1:8080/
+hello from hullbox
+$ sudo ./build/hullbox stop web && sudo ./build/hullbox rm web
+```
+
+A real distribution works as an image too (`debootstrap` output imports directly):
+
+```console
+$ sudo debootstrap --variant=minbase noble /tmp/noble http://archive.ubuntu.com/ubuntu
+$ sudo tar --numeric-owner -C /tmp/noble -czf noble.tar.gz .
+$ sudo ./build/hullbox import noble.tar.gz noble
+$ sudo ./build/hullbox run -t --rm noble bash
+```
+
+More in [docs/usage.md](docs/usage.md).
+
+## How it is tested
+
+| Suite | What it covers | How to run |
+| --- | --- | --- |
+| Unit tests (97 checks, AddressSanitizer + UBSan) | Parsing of sizes, CPUs, ports; name and id validation (path traversal); atomic file writes; `rm_rf` not following symlinks; metadata round trip and injection; process start-time identity. | `make unit` |
+| Integration (157 checks) | Every command, user-namespace mapping from the host's side, signals and stop timing, overlay isolation and whiteouts, commit, `--read-only`, seccomp *with the filter switched off as a control*, capabilities, masked paths, hostile images and tarballs, monitor crashes, log cap, parallel starts, a real pty, bridge networking, published ports, NAT. | `make test` |
+| VM tests on a real Ubuntu 24.04 kernel (28 checks) | cgroup v2 limits (memory, pids, cpu), OOM reporting, cgroup cleanup, killed-monitor cleanup. Run on x86-64 and on **arm64** (both Ubuntu 6.8 kernels, under QEMU). The whole integration suite also passes on the x86-64 Ubuntu 6.8 kernel. | `tests/vm/run.sh` |
+
+How the tests were run, what each one proves, and how to run them on your own VM is in
+[docs/testing.md](docs/testing.md).
+
+## Documentation
+
+| Document | Read it for |
+| --- | --- |
+| [docs/usage.md](docs/usage.md) | Every command and option, with examples and recipes. |
+| [docs/design.md](docs/design.md) | How it works: the life of a container, the pieces, and the reasons behind each decision. |
+| [docs/security.md](docs/security.md) | What each layer blocks, what it does not, and the threat model. |
+| [docs/testing.md](docs/testing.md) | Testing on an Ubuntu 24.04 VM, step by step, and what was verified where. |
+| [docs/interview-guide.md](docs/interview-guide.md) | A walkthrough for explaining the project: pitch, demo script, questions and answers, the bugs found and what they taught. |
+
+## Limits worth knowing
+
+Hullbox is a learning-grade runtime that takes security seriously, not a hardened
+sandbox. In short: it must run as root, containers share the host kernel, there is no
+AppArmor or SELinux profile, containers on the bridge can reach each other, and images
+are plain tar files with no registry or signatures. [docs/security.md](docs/security.md)
+lists everything honestly, with the reasoning.
+
+## Background and credit
+
+The starting point was a university Operating Systems course project: a minimal
+container runtime. Hullbox is a fresh implementation, with no code taken from that
+project or from any other runtime. A classmate's project, MicroCrate, was a useful
+point of comparison for what a minimal runtime covers; Hullbox focuses on the parts
+a minimal runtime usually leaves out (user namespaces, networking, images, an allow-list
+filter, terminals) and on testing them properly.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
