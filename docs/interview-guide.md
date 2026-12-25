@@ -10,8 +10,9 @@ say it in your own words and survive the follow-up question.
 > starts a program in its own namespaces, with a user-namespace mapping so root inside is
 > an unprivileged user on the host, an overlay file system, a seccomp allow-list, cgroup v2
 > limits, and its own bridge network with port forwarding. There's no daemon. I tested it
-> properly: unit tests under sanitizers, 158 end-to-end checks, and runs on Ubuntu's real
-> kernel on both x86-64 and arm64.
+> properly: 97 unit tests under sanitizers, 158 end-to-end checks on a GitHub runner, and a
+> 28-check suite inside an Ubuntu 24.04 VM (x86-64, and arm64 under emulation) for the
+> limits that need a real cgroup v2 kernel.
 
 ## The 2-minute version
 
@@ -233,8 +234,9 @@ per-name cache, and also made tool errors surface the tool's own message instead
 
 * Needs root; containers share the host kernel; no AppArmor/SELinux; no inter-container
   firewall; plain tar images without signatures; no disk quotas.
-* The *whole* integration suite has run on x86-64 Ubuntu's kernel and on a newer kernel;
-  on arm64 only the 28-check VM suite (emulated) has run so far.
+* The *whole* integration suite has run on x86-64 only (a GitHub runner on the 7.0 Azure
+  kernel, and my sandbox); on arm64 only the 28-check VM suite (emulated) has run so far.
+  Nothing has run on bare metal.
 * It has had one author and no external review.
 
 ## What I'd do next
@@ -252,8 +254,8 @@ per-name cache, and also made tool errors surface the tool's own message instead
   allow-list; user-namespace mapping keeps container root unprivileged on the host.
 * Designed tests that prove isolation rather than assume it: differential seccomp tests,
   hostile-image and tarball tests, crash-cleanup tests, and a QEMU harness that boots
-  Ubuntu 24.04's kernel on x86-64 and arm64 to verify resource limits (158 integration
-  checks, 97 sanitizer-checked unit tests).
+  Ubuntu 24.04's kernel (x86-64, and arm64 under emulation) to verify resource limits
+  (158 integration checks on CI, 28 in the VM, 97 sanitizer-checked unit tests).
 * Found and fixed kernel-interaction bugs (credential changes clearing the parent-death
   signal, missing syscall in the allow-list, hard-link ownership shift) by running real
   distribution root file systems.
