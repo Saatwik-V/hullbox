@@ -1,0 +1,44 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-and-test:
+    name: build, unit and integration tests (Ubuntu 24.04)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential iproute2 nftables busybox-static curl python3 procps
+
+      - name: Build (warnings are errors)
+        run: make CFLAGS="-O2 -g -Werror"
+
+      - name: Unit tests (AddressSanitizer + UBSan)
+        run: make unit
+
+      - name: Doctor
+        run: sudo ./build/hullbox doctor || true
+
+      - name: Integration tests
+        # Runs real containers. GitHub's runners are VMs with cgroup v2 and user
+        # namespaces, so the whole suite applies; a section that cannot run says SKIP.
+        run: |
+          make build/probe
+          sudo tests/integration.sh
+
+  cross-compile:
+    name: compiles for arm64
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the arm64 toolchain
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross
+      - name: Build for aarch64 (warnings are errors)
+        run: make CC=aarch64-linux-gnu-gcc CFLAGS="-O2 -g -Werror" build/hullbox build/probe
