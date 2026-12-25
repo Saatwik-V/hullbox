@@ -110,6 +110,31 @@ static const char nft_rules[] =
 	"	}\n"
 	"}\n";
 
+/* Another firewall may drop forwarded packets by default. Docker does: it sets the
+ * iptables FORWARD policy to DROP. In nftables a drop in any table wins over an
+ * accept in ours, so on such a host containers cannot reach each other or the
+ * outside world no matter what Hullbox's own table says. When that policy is in
+ * force, allow our bridge's traffic there too. Runs on every start (a Docker
+ * restart can reorder the chain) and only adds a rule that is missing. */
+static void allow_forwarding(void)
+{
+	const char *ipt = find_tool("iptables");
+	char out[256];
+	char *policy[] = { "iptables", "-S", "FORWARD", NULL };
+	static const char *const dirs[] = { "-i", "-o" };
+
+	if (!ipt || run_tool_out(ipt, policy, out, sizeof(out)) != 0 || !strstr(out, "-P FORWARD DROP"))
+		return;
+	for (int i = 0; i < 2; i++) {
+		char *check[] = { "iptables", "-C", "FORWARD", (char *)dirs[i], BRIDGE_NAME, "-j", "ACCEPT", NULL };
+		char *insert[] = { "iptables", "-I", "FORWARD", "1", (char *)dirs[i], BRIDGE_NAME, "-j", "ACCEPT", NULL };
+
+		if (run_tool(ipt, check, NULL, true) != 0 && run_tool(ipt, insert, NULL, true) != 0)
+			warnx_("could not allow forwarding for %s in iptables: %.150s", BRIDGE_NAME,
+			       tool_error[0] ? tool_error : "no message");
+	}
+}
+
 /* Safe to call every time: it only creates what is missing. Caller holds the lock. */
 static int ensure_bridge(char *err, size_t errlen)
 {
@@ -150,6 +175,7 @@ static int ensure_bridge(char *err, size_t errlen)
 			return -1;
 		}
 	}
+	allow_forwarding();
 	return 0;
 }
 

@@ -296,7 +296,7 @@ the image. Layer ids are random, so layers cannot be guessed or collided.
 | cgroup v2 only, no kernel module | Works on any Ubuntu 22.04+, no module to compile or load | No cgroup v1 hosts |
 | Tiny init as PID 1 | Signal forwarding and zombie reaping that applications do not do | One extra process per container |
 | `exec` joins namespaces itself | No daemon to ask | Must be careful about ordering and shared namespaces |
-| nftables, not iptables | One atomic ruleset, a map for port forwarding | Needs `nft` installed (`doctor` says so) |
+| nftables, not iptables | One atomic ruleset, a map for port forwarding | Needs `nft` installed (`doctor` says so). Next to Docker, where the iptables `FORWARD` policy is `DROP`, Hullbox adds two iptables accept rules for its bridge |
 | Tools called by absolute path | Root must not run `$PATH` lookups | Breaks on unusual installs (`doctor` says so) |
 | C, raw syscalls | Shows exactly what the kernel offers | More ceremony than Go or Rust |
 
@@ -323,6 +323,13 @@ Real defects, found by running the code rather than reading it. Each now has a t
    `SFD_NONBLOCK`.
 7. **A zombie counted as alive.** A killed monitor's zombie kept `ps` showing `running`
    until its parent reaped it. Process start time of a zombie is now treated as gone.
-8. **Test-environment artefact, worth knowing:** `pivot_root` fails with `EINVAL` when `/`
+8. **Another firewall's default-drop forwarding.** Found by the first run on GitHub
+   Actions, which has Docker installed: the outbound and NAT checks timed out. Docker sets
+   the iptables `FORWARD` policy to `DROP`, and in nftables a drop in *any* table beats an
+   accept in Hullbox's own, so no rule of mine could fix it. Hullbox now checks that policy
+   on each start and, only when it is `DROP`, inserts two accept rules for its bridge
+   (idempotently). It passed on my own VMs because nothing there set that policy, so the
+   suite now sets it deliberately and fails against the old binary.
+9. **Test-environment artefact, worth knowing:** `pivot_root` fails with `EINVAL` when `/`
    is an initramfs. The VM tests `switch_root` to a tmpfs first. Real systems are not
    affected.

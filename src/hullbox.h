@@ -69,6 +69,7 @@ const char *find_tool(const char *name);      /* fixed system directories only *
 /* Runs a tool without a shell. Returns its exit status, or -1. */
 extern char tool_error[256]; /* first stderr line of the last quiet run_tool */
 int run_tool(const char *tool, char *const argv[], const char *input, bool quiet);
+int run_tool_out(const char *tool, char *const argv[], char *out, size_t len);
 
 unsigned long long proc_starttime(pid_t pid); /* 0 if the process is gone */
 void sleep_ms(unsigned ms);

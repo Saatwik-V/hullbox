@@ -423,6 +423,63 @@ int run_tool(const char *tool, char *const argv[], const char *input, bool quiet
 	return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
 
+/* Runs a helper program and keeps its standard output (truncated to len-1 bytes).
+ * Returns the exit status, or -1 if it could not run. */
+int run_tool_out(const char *tool, char *const argv[], char *out, size_t len)
+{
+	static char *const env[] = { "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C", NULL };
+	int p[2], status;
+	size_t used = 0;
+	ssize_t n;
+	pid_t pid;
+
+	if (len == 0 || pipe2(p, O_CLOEXEC) < 0)
+		return -1;
+	out[0] = '\0';
+	pid = fork();
+	if (pid < 0) {
+		close(p[0]);
+		close(p[1]);
+		return -1;
+	}
+	if (pid == 0) {
+		int null = open("/dev/null", O_RDWR);
+		sigset_t none;
+
+		sigemptyset(&none);
+		sigprocmask(SIG_SETMASK, &none, NULL);
+		if (null >= 0) {
+			dup2(null, 0);
+			dup2(null, 2);
+		}
+		dup2(p[1], 1);
+		execve(tool, argv, env);
+		_exit(127);
+	}
+	close(p[1]);
+	while ((n = read(p[0], out + used, len - 1 - used)) != 0) {
+		if (n < 0) {
+			if (errno == EINTR)
+				continue;
+			break;
+		}
+		used += (size_t)n;
+		if (used >= len - 1) {
+			char junk[512];
+
+			while (read(p[0], junk, sizeof(junk)) > 0)
+				; /* drain, so the tool never blocks on a full pipe */
+			break;
+		}
+	}
+	out[used] = '\0';
+	close(p[0]);
+	while (waitpid(pid, &status, 0) < 0)
+		if (errno != EINTR)
+			return -1;
+	return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
 unsigned long long proc_starttime(pid_t pid)
 {
 	char path[64], *buf, *p;

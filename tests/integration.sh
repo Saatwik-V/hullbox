@@ -382,6 +382,16 @@ if begin network; then heading "networking: bridge, port publishing, NAT"
 		fi
 		out=$("$HB" run --no-limits --rm busybox /bin/busybox wget -q -O- -T 3 "http://$ip/" 2>&1)
 		match "another container reaches it" "hello-net" "$out"
+		if command -v iptables >/dev/null; then
+			# Docker sets the iptables FORWARD policy to DROP, and a drop there beats
+			# any accept in Hullbox's own nftables table. Hullbox has to cope.
+			was=$(iptables -S FORWARD | sed -n 's/^-P FORWARD //p')
+			iptables -P FORWARD DROP
+			out=$("$HB" run --no-limits --rm busybox /bin/busybox wget -q -O- -T 3 "http://$ip/" 2>&1)
+			match "containers still talk when another firewall drops forwarded packets" "hello-net" "$out"
+			for d in -i -o; do iptables -D FORWARD $d hullbox0 -j ACCEPT 2>/dev/null; done
+			iptables -P FORWARD "${was:-ACCEPT}"
+		fi
 		out=$("$HB" run --no-limits --rm -p 18081:80 busybox /bin/true 2>&1); rc=$?
 		match "publishing a port that is taken is a clear error" "18081" "$out"
 		eq "and fails the start" 125 $rc
