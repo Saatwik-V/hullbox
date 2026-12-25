@@ -10,7 +10,7 @@ say it in your own words and survive the follow-up question.
 > starts a program in its own namespaces, with a user-namespace mapping so root inside is
 > an unprivileged user on the host, an overlay file system, a seccomp allow-list, cgroup v2
 > limits, and its own bridge network with port forwarding. There's no daemon. I tested it
-> properly: unit tests under sanitizers, 157 end-to-end checks, and runs on Ubuntu's real
+> properly: unit tests under sanitizers, 158 end-to-end checks, and runs on Ubuntu's real
 > kernel on both x86-64 and arm64.
 
 ## The 2-minute version
@@ -252,7 +252,7 @@ per-name cache, and also made tool errors surface the tool's own message instead
   allow-list; user-namespace mapping keeps container root unprivileged on the host.
 * Designed tests that prove isolation rather than assume it: differential seccomp tests,
   hostile-image and tarball tests, crash-cleanup tests, and a QEMU harness that boots
-  Ubuntu 24.04's kernel on x86-64 and arm64 to verify resource limits (157 integration
+  Ubuntu 24.04's kernel on x86-64 and arm64 to verify resource limits (158 integration
   checks, 97 sanitizer-checked unit tests).
 * Found and fixed kernel-interaction bugs (credential changes clearing the parent-death
   signal, missing syscall in the allow-list, hard-link ownership shift) by running real

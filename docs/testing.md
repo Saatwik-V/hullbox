@@ -84,7 +84,7 @@ Expected end of the output:
 ```
 97 passed, 0 failed                               <- unit tests
 ...
-157 passed, 0 failed, 0 skipped                  <- integration
+158 passed, 0 failed, 0 skipped                  <- integration
 ```
 
 `0 skipped` is what a default Ubuntu 24.04 install with the packages above gives. If
@@ -153,10 +153,11 @@ Honesty matters more than a long list. This is what has actually been run.
 | What | Where | Result |
 | --- | --- | --- |
 | Unit tests (97) | x86-64 Ubuntu 24.04 userland, kernel 6.18 | all pass |
-| Integration suite, all sections except cgroup limits (146 checks) | same | all pass; the 11 cgroup-limit checks skip there (that machine has cgroup v1) |
+| Integration suite, all sections except cgroup limits (147 checks) | same | all pass; the 11 cgroup-limit checks skip there (that machine has cgroup v1) |
 | **VM suite (28 checks): memory, pids, CPU limits, OOM reporting, cgroup cleanup, isolation probes, killed-monitor** | **Ubuntu 24.04 kernel 6.8.0-163 on x86-64, under QEMU** | all pass |
 | The same 28 checks | **Ubuntu 24.04 kernel 6.8.0-163 on arm64, under QEMU (emulated)** | all pass |
-| **Whole integration suite (157 checks)** with a full Ubuntu userland, including bridge networking, port publishing, NAT, the pty and all cgroup limits | **Ubuntu 24.04 kernel 6.8.0-163 on x86-64, under QEMU** | **157 passed, 0 failed, 0 skipped** |
+| **Whole integration suite (157 checks at the time, before the Docker-forwarding check was added)** with a full Ubuntu userland, including bridge networking, port publishing, NAT, the pty and all cgroup limits | **Ubuntu 24.04 kernel 6.8.0-163 on x86-64, under QEMU** | **157 passed, 0 failed, 0 skipped** |
+| **Whole integration suite (158 checks)**, the same run as CI | **GitHub Actions, Ubuntu 24.04 runner, kernel 7.0.0-1020-azure, x86-64** | **158 passed, 0 failed, 0 skipped.** The first run there failed two checks and found a real bug (design.md, bug 8) |
 | A real distribution image (Ubuntu 24.04 `debootstrap`): bash, python, perl, apt, `useradd`, `su`, threads, sockets | x86-64 | works; this found two real bugs (see `docs/design.md`) |
 | Cross-compile for aarch64, no warnings | x86-64 host | passes |
 
@@ -166,8 +167,8 @@ Honesty matters more than a long list. This is what has actually been run.
   covers isolation, the seccomp probes and all cgroup limits) under emulation. The code is
   architecture-independent and compiles with no warnings, but a run of step 5 on a real
   arm64 machine is the right confirmation, particularly for the networking checks.
-* Nothing has run on bare metal or on a kernel other than 6.8 (Ubuntu) and 6.18.
-* The GitHub Actions workflow in `.github/workflows/ci.yml` is written but only proves
-  itself once the repository is pushed.
+* Nothing has run on bare metal. Kernels covered: Ubuntu 6.8, a 6.18 sandbox and the
+  7.0 Azure kernel on GitHub's runner. A GitHub-hosted runner is a virtual machine.
+* The CI workflow runs on x86-64 only; arm64 is cross-compiled but not executed there.
 * Performance has not been measured. Starting a container takes tens of milliseconds
   natively, but there are no benchmarks to quote.

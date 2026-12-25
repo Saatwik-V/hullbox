@@ -84,7 +84,7 @@ More in [docs/usage.md](docs/usage.md).
 | Suite | What it covers | How to run |
 | --- | --- | --- |
 | Unit tests (97 checks, AddressSanitizer + UBSan) | Parsing of sizes, CPUs, ports; name and id validation (path traversal); atomic file writes; `rm_rf` not following symlinks; metadata round trip and injection; process start-time identity. | `make unit` |
-| Integration (157 checks) | Every command, user-namespace mapping from the host's side, signals and stop timing, overlay isolation and whiteouts, commit, `--read-only`, seccomp *with the filter switched off as a control*, capabilities, masked paths, hostile images and tarballs, monitor crashes, log cap, parallel starts, a real pty, bridge networking, published ports, NAT. | `make test` |
+| Integration (158 checks) | Every command, user-namespace mapping from the host's side, signals and stop timing, overlay isolation and whiteouts, commit, `--read-only`, seccomp *with the filter switched off as a control*, capabilities, masked paths, hostile images and tarballs, monitor crashes, log cap, parallel starts, a real pty, bridge networking, published ports, NAT. | `make test` |
 | VM tests on a real Ubuntu 24.04 kernel (28 checks) | cgroup v2 limits (memory, pids, cpu), OOM reporting, cgroup cleanup, killed-monitor cleanup. Run on x86-64 and on **arm64** (both Ubuntu 6.8 kernels, under QEMU). The whole integration suite also passes on the x86-64 Ubuntu 6.8 kernel. | `tests/vm/run.sh` |
 
 How the tests were run, what each one proves, and how to run them on your own VM is in
