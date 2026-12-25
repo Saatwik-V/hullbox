@@ -1,0 +1,20 @@
+# build output
+build/
+*.o
+*.d
+
+# test and editor leftovers
+*.tar
+*.tar.gz
+*.partial
+.vscode/
+.idea/
+*.swp
+core
+core.*
+
+# never commit secrets
+.env
+.env.*
+*.pem
+*.key
