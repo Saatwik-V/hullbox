@@ -18,6 +18,12 @@ mount: /mnt: permission denied.
 Root inside the container is uid 100000 on the host. The program is `root` as far as it
 can tell, and cannot mount anything, load anything or reach the host.
 
+## Watch the walkthrough
+
+https://github.com/user-attachments/assets/f486c296-680b-46f4-a8fe-c42e36d993a9
+
+<sub>About 110 seconds: the problem, the approach, how it fits together, then proof from the test runs. The 158 integration checks ran on a GitHub Actions Ubuntu 24.04 runner; the 28-check suite ran inside an Ubuntu VM.</sub>
+
 ## What it does
 
 | Area | What Hullbox does |
