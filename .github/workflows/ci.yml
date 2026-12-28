@@ -21,7 +21,9 @@ jobs:
         run: make CFLAGS="-O2 -g -Werror"
 
       - name: Unit tests (AddressSanitizer + UBSan)
-        run: make unit
+        run: |
+          make unit | tee unit.log
+          echo "::notice title=unit tests::$(tail -n 1 unit.log)"
 
       - name: Fuzz the parsers and the option parser (seeded, sanitizers on)
         run: |
@@ -50,7 +52,10 @@ jobs:
         # namespaces, so the whole suite applies; a section that cannot run says SKIP.
         run: |
           make build/probe
-          sudo tests/integration.sh
+          set -o pipefail
+          sudo tests/integration.sh | tee integration.log
+          echo "::notice title=integration tests::$(tail -n 1 integration.log)"
+          echo "::notice title=skipped sections::$(grep -c 'SKIP' integration.log) skipped: $(grep 'SKIP' integration.log | tr -s '\t ' ' ' | head -5 | tr '\n' ';')"
 
   cross-compile:
     name: compiles for arm64
