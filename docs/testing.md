@@ -82,9 +82,9 @@ $ make test         # unit tests, then the full end-to-end suite (asks for sudo)
 Expected end of the output:
 
 ```
-97 passed, 0 failed                               <- unit tests
+109 passed, 0 failed                               <- unit tests
 ...
-158 passed, 0 failed, 0 skipped                  <- integration
+184 passed, 0 failed, 0 skipped                  <- integration (the CI runner's count)
 ```
 
 `0 skipped` is what a default Ubuntu 24.04 install with the packages above gives. If
@@ -142,7 +142,7 @@ $ tests/vm/run.sh
 ```
 
 It downloads the kernel with `apt-get download` into `~/.cache/hullbox-vm`; nothing is
-installed on your machine. Expect `VMTEST RESULT: 28 passed, 0 failed`. (It is for an
+installed on your machine. Expect `VMTEST RESULT: 37 passed, 0 failed`. (It is for an
 x86-64 host. On an arm64 VM you do not need it: `make test` there already runs the
 cgroup tests natively.)
 
@@ -180,12 +180,12 @@ Honesty matters more than a long list. This is what has actually been run.
 
 | What | Where | Result |
 | --- | --- | --- |
-| Unit tests (97) | x86-64 Ubuntu 24.04 userland, kernel 6.18 | all pass |
-| Integration suite, all sections except cgroup limits (147 checks) | same | all pass; the 11 cgroup-limit checks skip there (that machine has cgroup v1) |
-| **VM suite (28 checks): memory, pids, CPU limits, OOM reporting, cgroup cleanup, isolation probes, killed-monitor** | **Ubuntu 24.04 kernel 6.8.0-163 on x86-64, under QEMU** | all pass |
-| The same 28 checks | **Ubuntu 24.04 kernel 6.8.0-163 on arm64, under QEMU (emulated)** | all pass |
+| Unit tests (109) | x86-64 Ubuntu 24.04 userland, kernel 6.18 | all pass |
+| Integration suite, all sections except cgroup limits and AppArmor (163 checks) | same | all pass; the cgroup-limit and AppArmor checks skip there (that kernel has cgroup v1 and no AppArmor) |
+| **VM suite (37 checks): memory, pids, CPU limits, OOM reporting, cgroup cleanup, isolation probes, killed-monitor, AppArmor (label, exec joins it, a denied signal)** | **Ubuntu 24.04 kernel 6.8.0-163 on x86-64, under QEMU** | all pass |
+| The 28 checks that existed before the AppArmor ones | **Ubuntu 24.04 kernel 6.8.0-163 on arm64, under QEMU (emulated)** | all pass |
 | **Whole integration suite (157 checks at the time, before the Docker-forwarding check was added)** with a full Ubuntu userland, including bridge networking, port publishing, NAT, the pty and all cgroup limits | **Ubuntu 24.04 kernel 6.8.0-163 on x86-64, under QEMU** | **157 passed, 0 failed, 0 skipped** |
-| **Whole integration suite (158 checks)**, the same run as CI | **GitHub Actions, Ubuntu 24.04 runner, kernel 7.0.0-1020-azure, x86-64** | **158 passed, 0 failed, 0 skipped.** The first run there failed two checks and found a real bug (design.md, bug 8) |
+| **Whole integration suite (184 checks)**, the same run as CI, including the AppArmor section (the runner's kernel has AppArmor) and the network isolation checks | **GitHub Actions, Ubuntu 24.04 runner, kernel 7.0.0-1020-azure, x86-64** | **184 passed, 0 failed, 0 skipped** (printed by the workflow as an annotation). Its first run, at 158 checks, failed two and found a real bug (design.md, bug 8) |
 | A real distribution image (Ubuntu 24.04 `debootstrap`): bash, python, perl, apt, `useradd`, `su`, threads, sockets | x86-64 | works; this found two real bugs (see `docs/design.md`) |
 | Cross-compile for aarch64, no warnings | x86-64 host | passes |
 
