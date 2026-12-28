@@ -61,3 +61,69 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross
       - name: Build for aarch64 (warnings are errors)
         run: make CC=aarch64-linux-gnu-gcc CFLAGS="-O2 -g -Werror" build/hullbox build/probe
+
+  demo-recording:
+    name: record the terminal demo (a real run on the runner)
+    runs-on: ubuntu-24.04
+    needs: build-and-test
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential iproute2 nftables busybox-static curl python3 python3-pip procps ffmpeg fonts-dejavu-core
+          sudo pip install --break-system-packages pyte pillow
+
+      - name: Build and import the demo images
+        run: |
+          make CFLAGS="-O2 -g -Werror" build/hullbox build/probe
+          tools/mkimage-busybox.sh busybox.tar
+          tools/mkimage-probe.sh probe.tar
+          sudo ./build/hullbox import busybox.tar busybox
+          sudo ./build/hullbox import probe.tar probe
+
+      - name: Record the scripted session
+        # The commands in tools/demo/session.txt run for real, as root, in a terminal.
+        run: |
+          sudo env "GITHUB_RUN_ID=$GITHUB_RUN_ID" "GITHUB_SHA=$GITHUB_SHA" \
+            "GITHUB_RUNNER_LABEL=a GitHub Actions ubuntu-24.04 runner" \
+            python3 tools/demo/record.py hullbox-demo.cast
+
+      - name: Render the video and the animated image
+        run: |
+          python3 tools/demo/render.py hullbox-demo.cast hullbox-demo.mp4 hullbox-demo.gif --text hullbox-demo.txt
+          cat hullbox-demo.txt
+          ls -la hullbox-demo.*
+
+      - name: Keep the recording as a build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: hullbox-demo
+          path: |
+            hullbox-demo.mp4
+            hullbox-demo.gif
+            hullbox-demo.cast
+            hullbox-demo.txt
+
+      - name: Publish the recording to the demo-media branch
+        # Only for pushes to main and for branches named demo-*, so pull requests from
+        # elsewhere never write to the repository. The README links to this branch.
+        if: github.event_name == 'push' || startsWith(github.head_ref, 'demo-')
+        run: |
+          mkdir ../demo-media
+          cp hullbox-demo.mp4 hullbox-demo.gif hullbox-demo.cast hullbox-demo.txt ../demo-media/
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git fetch origin demo-media; then
+            git switch -C demo-media FETCH_HEAD
+          else
+            git switch --orphan demo-media
+          fi
+          cp ../demo-media/* .
+          printf 'Recorded by CI: https://github.com/%s/actions/runs/%s (commit %s)\n' "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_SHA" > RUN.txt
+          git add hullbox-demo.mp4 hullbox-demo.gif hullbox-demo.cast hullbox-demo.txt RUN.txt
+          git commit -m "Terminal demo recorded by CI run $GITHUB_RUN_ID"
+          git push origin demo-media
