@@ -63,6 +63,10 @@ tn() { local d=$1; shift; if "$@" >/dev/null 2>&1; then bad "$d" "command unexpe
 
 run()  { timeout 60 "$HB" run --no-limits --net none --rm "$@" 2>&1; }
 runq() { timeout 60 "$HB" run --no-limits --net none --rm "$@" 2>/dev/null; }
+# Every request in these tests goes to a server the test itself started, on this machine or
+# on the private container bridge, so plain HTTP is the right protocol for them.
+local_url() { printf 'http://%s/' "$1"; } # NOSONAR
+
 status_of() { "$HB" inspect "$1" 2>/dev/null | awk '/^status /{ sub(/^status +/, ""); print }'; }
 wait_for() { # wait_for SECONDS COMMAND...
 	local n=$(( $1 * 10 )); shift
@@ -403,12 +407,12 @@ if begin network; then heading "networking: bridge, port publishing, NAT"
 		ip=$("$HB" ps | awk '$2=="web"{print $5}')
 		match "the container has an IP in ps" "10\.88\.0\." "$ip"
 		if command -v curl >/dev/null; then
-			match "published port reachable via 127.0.0.1" "hello-net" "$(curl -s -m 3 http://127.0.0.1:18081/)"
-			match "reachable directly by container IP" "hello-net" "$(curl -s -m 3 http://$ip/)"
+			match "published port reachable via 127.0.0.1" "hello-net" "$(curl -s -m 3 "$(local_url 127.0.0.1:18081)")"
+			match "reachable directly by container IP" "hello-net" "$(curl -s -m 3 "$(local_url "$ip")")"
 		fi
-		out=$("$HB" run --no-limits --rm busybox /bin/busybox wget -q -O- -T 3 "http://$ip/" 2>&1)
+		out=$("$HB" run --no-limits --rm busybox /bin/busybox wget -q -O- -T 3 "$(local_url "$ip")" 2>&1)
 		nomatch "another container does NOT reach it by default (isolated)" "hello-net" "$out"
-		out=$("$HB" run --no-limits --rm --link web busybox /bin/busybox wget -q -O- -T 3 "http://$ip/" 2>&1)
+		out=$("$HB" run --no-limits --rm --link web busybox /bin/busybox wget -q -O- -T 3 "$(local_url "$ip")" 2>&1)
 		match "--link web lets a container reach it" "hello-net" "$out"
 		out=$("$HB" run --no-limits --rm --link web busybox /bin/sh -c 'ping -c1 -W2 '"$ip"' | tail -1' 2>&1)
 		match "and ping works to a linked container" "round-trip|1 packets received|1 received" "$out"
@@ -433,17 +437,17 @@ class H(http.server.BaseHTTPRequestHandler):
 socketserver.TCPServer(("0.0.0.0", 18099), H).serve_forever()' >/dev/null 2>&1 &
 			hostsrv=$!
 			sleep 1
-			match "(the host service answers on the host itself)" "host-secret" "$(curl -s -m 3 http://127.0.0.1:18099/ 2>&1)"
-			out=$("$HB" run --no-limits --rm busybox /bin/busybox wget -q -O- -T 3 "http://10.88.0.1:18099/" 2>&1)
+			match "(the host service answers on the host itself)" "host-secret" "$(curl -s -m 3 "$(local_url 127.0.0.1:18099)" 2>&1)"
+			out=$("$HB" run --no-limits --rm busybox /bin/busybox wget -q -O- -T 3 "$(local_url 10.88.0.1:18099)" 2>&1)
 			nomatch "a container cannot open a connection to a host service" "host-secret" "$out"
-			out=$("$HB" run --no-limits --rm --allow-host busybox /bin/busybox wget -q -O- -T 3 "http://10.88.0.1:18099/" 2>&1)
+			out=$("$HB" run --no-limits --rm --allow-host busybox /bin/busybox wget -q -O- -T 3 "$(local_url 10.88.0.1:18099)" 2>&1)
 			match "--allow-host lets it" "host-secret" "$out"
 			kill $hostsrv 2>/dev/null; wait $hostsrv 2>/dev/null
 		fi
 		# a container may only send from its own address
 		"$HB" run -d --no-limits --name spoofer busybox /bin/sleep 60 >/dev/null
 		initpid=$("$HB" inspect spoofer | awk '/^init pid/{print $3}')
-		if [ -n "$initpid" ] && command -v nsenter >/dev/null; then
+		if [[ -n "$initpid" ]] && command -v nsenter >/dev/null; then
 			sip=$("$HB" ps | awk '$2=="spoofer"{print $5}')
 			nsenter -t "$initpid" -n ip addr add 10.88.0.222/24 dev eth0 2>/dev/null
 			out=$(nsenter -t "$initpid" -n ping -c1 -W2 -I "$sip" 10.88.0.1 2>&1 | tail -1)
@@ -459,7 +463,7 @@ socketserver.TCPServer(("0.0.0.0", 18099), H).serve_forever()' >/dev/null 2>&1 &
 			# any accept in Hullbox's own nftables table. Hullbox has to cope.
 			was=$(iptables -S FORWARD | sed -n 's/^-P FORWARD //p')
 			iptables -P FORWARD DROP
-			out=$("$HB" run --no-limits --rm --link web busybox /bin/busybox wget -q -O- -T 3 "http://$ip/" 2>&1)
+			out=$("$HB" run --no-limits --rm --link web busybox /bin/busybox wget -q -O- -T 3 "$(local_url "$ip")" 2>&1)
 			match "containers still talk when another firewall drops forwarded packets" "hello-net" "$out"
 			for d in -i -o; do iptables -D FORWARD $d hullbox0 -j ACCEPT 2>/dev/null; done
 			iptables -P FORWARD "${was:-ACCEPT}"
