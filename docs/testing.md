@@ -146,7 +146,35 @@ installed on your machine. Expect `VMTEST RESULT: 28 passed, 0 failed`. (It is f
 x86-64 host. On an arm64 VM you do not need it: `make test` there already runs the
 cgroup tests natively.)
 
-## 8. What was verified, where
+## 8. Fuzzing
+
+Two seeded fuzzers run in CI and by hand. Neither is coverage-guided (no libFuzzer), so
+they find shallow bugs quickly rather than deep ones eventually; a run is reproducible
+from its seed.
+
+```console
+$ make fuzz-parse                # parsers, state-file readers, `hullbox run` options; no root
+$ make fuzz-parse FUZZ_SEED=7 FUZZ_ITERS=200000
+$ sudo python3 tests/fuzz_import.py --seed 1 --cases 300     # hostile archives into `import`
+```
+
+`tests/fuzz_parse.c` mutates inputs for the size, cpu and port parsers, the name and id
+validators, the two state-file readers and the whole `run` option parser (one forked
+child per case), under AddressSanitizer and UBSan. The pure parsers are also compared
+against a short reference written from their documented grammar.
+
+`tests/fuzz_import.py` builds hostile and damaged archives (`..` and absolute paths,
+symlinks and hard links into a canary directory, device nodes, setuid bits, huge ids,
+trees deeper than `PATH_MAX`, truncated and bit-flipped archives, gzip and xz wrappers)
+and checks that the importer never crashes or hangs, never touches the canary, leaves
+every file of a successful import owned by an id in `100000-165535`, and leaves nothing
+behind when it refuses. Archives that break a rule are kept in `fuzz-failures/`.
+
+What it found: a failed import of a very deep archive left its half-unpacked layer on
+disk (deletion went by path and stopped at `PATH_MAX`), and `parse_size` refused `64b`
+although bytes are documented as valid. Both are fixed and covered by unit tests.
+
+## 9. What was verified, where
 
 Honesty matters more than a long list. This is what has actually been run.
 

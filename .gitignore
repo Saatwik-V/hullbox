@@ -18,3 +18,4 @@ core.*
 .env.*
 *.pem
 *.key
+fuzz-failures/

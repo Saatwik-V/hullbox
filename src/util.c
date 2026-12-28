@@ -4,7 +4,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <ftw.h>
+#include <dirent.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -181,23 +181,122 @@ bool path_exists(const char *path)
 	return lstat(path, &st) == 0;
 }
 
-static int rm_cb(const char *path, const struct stat *sb, int type, struct FTW *f)
-{
-	(void)sb;
-	(void)f;
-	if (type == FTW_DP)
-		return rmdir(path);
-	return unlink(path);
-}
-
+/* Deletes a tree with GNU rm. A hostile image can hold a directory tree deeper than
+ * PATH_MAX; deleting it by path (as nftw does) fails half way and leaves the rest on
+ * the disk, but rm works relative to open directories and has no such limit. rm never
+ * follows a symlink and, with --one-file-system, never leaves this file system. */
 int rm_rf(const char *path)
 {
 	struct stat st;
+	const char *rm = find_tool("rm");
+	char *argv[] = { "rm", "-rf", "--one-file-system", "--", (char *)path, NULL };
 
 	if (lstat(path, &st) < 0)
 		return errno == ENOENT ? 0 : -1;
-	/* FTW_PHYS: never follow symlinks. FTW_MOUNT: never leave this file system. */
-	return nftw(path, rm_cb, 32, FTW_DEPTH | FTW_PHYS | FTW_MOUNT);
+	if (!rm) {
+		errno = ENOENT;
+		return -1;
+	}
+	return run_tool(rm, argv, NULL, true) == 0 ? 0 : -1;
+}
+
+/* Walks a tree by directory file descriptors, never by path, so it works at any depth
+ * that max_depth allows (a path-based walk such as nftw stops at PATH_MAX and, worse,
+ * skips what lies beyond). Each directory holds one open descriptor while its children
+ * are visited, so max_depth also bounds the descriptors used. */
+static int walk_dir(int dfd, dev_t dev, int depth, int max_depth, walk_fn fn, void *ctx)
+{
+	int fd2 = fcntl(dfd, F_DUPFD_CLOEXEC, 3), rc = 0;
+	DIR *d = fd2 < 0 ? NULL : fdopendir(fd2);
+	struct dirent *e;
+
+	if (!d) {
+		if (fd2 >= 0)
+			close(fd2);
+		return -1;
+	}
+	while ((e = readdir(d))) {
+		struct stat sb;
+		int sub, r;
+
+		if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
+			continue;
+		if (fstatat(dfd, e->d_name, &sb, AT_SYMLINK_NOFOLLOW) < 0) {
+			rc = -1;
+			break;
+		}
+		if (S_ISDIR(sb.st_mode) && sb.st_dev != dev)
+			continue; /* another file system mounted here: not part of the tree */
+		if ((r = fn(dfd, e->d_name, &sb, ctx)) != 0) {
+			rc = r;
+			break;
+		}
+		if (!S_ISDIR(sb.st_mode))
+			continue;
+		if (depth >= max_depth) {
+			errno = ELOOP;
+			rc = -1;
+			break;
+		}
+		sub = openat(dfd, e->d_name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+		if (sub < 0) {
+			rc = -1;
+			break;
+		}
+		{
+			struct stat now;
+
+			/* what we opened must be what we looked at */
+			if (fstat(sub, &now) < 0 || now.st_ino != sb.st_ino || now.st_dev != sb.st_dev) {
+				close(sub);
+				errno = EAGAIN;
+				rc = -1;
+				break;
+			}
+		}
+		r = walk_dir(sub, dev, depth + 1, max_depth, fn, ctx);
+		close(sub);
+		if (r != 0) {
+			rc = r;
+			break;
+		}
+	}
+	closedir(d);
+	return rc;
+}
+
+int walk_tree(const char *top, walk_fn fn, void *ctx, int max_depth)
+{
+	struct stat sb;
+	int fd = open(top, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC), rc;
+
+	if (fd < 0)
+		return -1;
+	if (fstat(fd, &sb) < 0) {
+		close(fd);
+		return -1;
+	}
+	rc = fn(fd, ".", &sb, ctx);
+	if (rc == 0)
+		rc = walk_dir(fd, sb.st_dev, 1, max_depth, fn, ctx);
+	close(fd);
+	return rc;
+}
+
+/* Best effort: the directory a walk callback is looking at, for messages. */
+void walk_describe(int dfd, const char *name, char *out, size_t n)
+{
+	char link[64], dir[PATH_MAX];
+	ssize_t len;
+
+	snprintf(link, sizeof(link), "/proc/self/fd/%d", dfd);
+	len = readlink(link, dir, sizeof(dir) - 1);
+	if (len < 0)
+		snprintf(out, n, "(a directory too deep to name)/%s", name);
+	else {
+		dir[len] = '\0';
+		snprintf(out, n, "%s/%s", dir, strcmp(name, ".") ? name : "");
+	}
 }
 
 int copy_tree(const char *from, const char *to)
@@ -262,6 +361,7 @@ int parse_size(const char *s, uint64_t *out)
 		return -1;
 	switch (tolower((unsigned char)*end)) {
 	case '\0': break;
+	case 'b': break; /* "64b": plain bytes with the optional b, handled below */
 	case 'k': mult = 1ULL << 10; end++; break;
 	case 'm': mult = 1ULL << 20; end++; break;
 	case 'g': mult = 1ULL << 30; end++; break;

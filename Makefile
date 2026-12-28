@@ -32,6 +32,22 @@ build/test_util: tests/test_util.c src/util.c src/state.c src/hullbox.h | build
 unit: build/test_util
 	build/test_util
 
+# A seeded fuzzer for the parsers and the `run` option parser (see tests/fuzz_parse.c).
+FUZZ_SRC := $(filter-out src/main.c src/monitor.c,$(SRC))
+build/fuzz_parse: tests/fuzz_parse.c $(SRC) $(HDR) $(INC) | build
+	$(CC) -O1 -g $(WARN) -fsanitize=address,undefined -fno-sanitize-recover=undefined -Isrc -Ibuild -o $@ tests/fuzz_parse.c $(FUZZ_SRC)
+
+FUZZ_SEED ?= 1
+FUZZ_ITERS ?= 20000
+fuzz-parse: build/fuzz_parse
+	build/fuzz_parse $(FUZZ_SEED) $(FUZZ_ITERS)
+
+# Hostile archives against `hullbox import` (needs root).
+fuzz-import: build/hullbox
+	sudo python3 tests/fuzz_import.py --seed $(FUZZ_SEED) --cases 300
+
+fuzz: fuzz-parse fuzz-import
+
 # Everything: unit tests, then the end-to-end suite (needs root; see docs/testing.md).
 test: unit build/hullbox build/probe
 	sudo tests/integration.sh
@@ -42,4 +58,4 @@ install: build/hullbox
 clean:
 	rm -rf build
 
-.PHONY: all static unit test install clean
+.PHONY: all static unit test fuzz fuzz-parse fuzz-import install clean

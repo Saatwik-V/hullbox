@@ -34,6 +34,8 @@ static void test_sizes(void)
 	CHECK(parse_size("512k", &v) == 0 && v == 512ULL << 10);
 	CHECK(parse_size("4096", &v) == 0 && v == 4096);
 	CHECK(parse_size("64mb", &v) == 0 && v == 64ULL << 20);
+	CHECK(parse_size("64b", &v) == 0 && v == 64);              /* found by the fuzzer: was refused */
+	CHECK(parse_size("64bb", &v) < 0);
 	CHECK(parse_size("0", &v) < 0);
 	CHECK(parse_size("", &v) < 0);
 	CHECK(parse_size("-5m", &v) < 0);
@@ -176,6 +178,86 @@ static void test_rm_rf(const char *dir)
 	CHECK(rm_rf("/nonexistent/path") == 0);  /* nothing to do is not an error */
 }
 
+/* Builds a chain of `levels` directories one openat at a time (a path that long cannot
+ * be passed to mkdir), with a file at the bottom. Returns the file's parent depth. */
+static void make_deep(const char *top, int levels)
+{
+	int fd = open(top, O_RDONLY | O_DIRECTORY);
+
+	for (int i = 0; i < levels && fd >= 0; i++) {
+		int next;
+
+		if (mkdirat(fd, "dddddddd", 0755) < 0) { close(fd); return; }
+		next = openat(fd, "dddddddd", O_RDONLY | O_DIRECTORY);
+		close(fd);
+		fd = next;
+	}
+	if (fd >= 0) {
+		int f = openat(fd, "leaf", O_WRONLY | O_CREAT, 0644);
+
+		if (f >= 0)
+			close(f);
+		close(fd);
+	}
+}
+
+struct walk_count { int entries, dirs, deepest_seen_leaf; };
+
+static int count_cb(int dfd, const char *name, const struct stat *sb, void *ctx)
+{
+	struct walk_count *c = ctx;
+
+	(void)dfd;
+	c->entries++;
+	if (S_ISDIR(sb->st_mode))
+		c->dirs++;
+	if (!strcmp(name, "leaf"))
+		c->deepest_seen_leaf = 1;
+	return 0;
+}
+
+static int stop_cb(int dfd, const char *name, const struct stat *sb, void *ctx)
+{
+	(void)dfd; (void)sb; (void)ctx;
+	return strcmp(name, "stop") ? 0 : 7;
+}
+
+/* Trees deeper than PATH_MAX: found by the importer fuzzer, where a failed import of
+ * such a tree left a half-unpacked layer behind because deletion worked by path. */
+static void test_deep_tree(const char *dir)
+{
+	char deep[600], f[700];
+	struct walk_count c = { 0 };
+	struct stat st;
+
+	snprintf(deep, sizeof(deep), "%s/deep", dir);
+	mkdir(deep, 0755);
+	make_deep(deep, 700); /* 700 * 9 bytes: about 6 KiB of path, over PATH_MAX (4096) */
+
+	CHECK(walk_tree(deep, count_cb, &c, 1000) == 0);
+	CHECK(c.dirs == 701 && c.entries == 702 && c.deepest_seen_leaf); /* every level, the leaf, the top */
+	memset(&c, 0, sizeof(c));
+	errno = 0;
+	CHECK(walk_tree(deep, count_cb, &c, 100) < 0 && errno == ELOOP); /* too deep: refused, not skipped */
+
+	CHECK(rm_rf(deep) == 0);
+	CHECK(lstat(deep, &st) < 0 && errno == ENOENT);
+
+	/* a callback can stop the walk and its value comes back */
+	snprintf(deep, sizeof(deep), "%s/stoptree", dir);
+	mkdir(deep, 0755);
+	snprintf(f, sizeof(f), "%s/stop", deep);
+	CHECK(write_file_atomic(f, "x", 0600) == 0);
+	CHECK(walk_tree(deep, stop_cb, NULL, 10) == 7);
+	/* a symlink to a directory is an entry, not a way out of the tree */
+	snprintf(f, sizeof(f), "%s/lnk", deep);
+	CHECK(symlink("/", f) == 0);
+	memset(&c, 0, sizeof(c));
+	CHECK(walk_tree(deep, count_cb, &c, 10) == 0 && c.dirs == 1 && c.entries == 3);
+	CHECK(walk_tree("/nonexistent/x", count_cb, &c, 10) < 0);
+	rm_rf(deep);
+}
+
 static void test_meta(const char *dir)
 {
 	struct meta m = { 0 }, back = { 0 };
@@ -263,6 +345,7 @@ int main(void)
 	test_names();
 	test_files(dir);
 	test_rm_rf(dir);
+	test_deep_tree(dir);
 	test_meta(dir);
 	test_run_tool();
 	rm_rf(dir);

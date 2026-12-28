@@ -23,6 +23,25 @@ jobs:
       - name: Unit tests (AddressSanitizer + UBSan)
         run: make unit
 
+      - name: Fuzz the parsers and the option parser (seeded, sanitizers on)
+        run: |
+          make fuzz-parse FUZZ_SEED=1 FUZZ_ITERS=60000
+          make fuzz-parse FUZZ_SEED=${{ github.run_number }} FUZZ_ITERS=60000
+
+      - name: Fuzz the importer with hostile archives
+        # A fixed seed (the same archives every time) and one that changes per run.
+        run: |
+          sudo python3 tests/fuzz_import.py --seed 1 --cases 300 --keep fuzz-failures
+          sudo python3 tests/fuzz_import.py --seed ${{ github.run_number }} --cases 300 --keep fuzz-failures
+
+      - name: Keep the archives that broke the importer
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-failures
+          path: fuzz-failures/
+          if-no-files-found: ignore
+
       - name: Doctor
         run: sudo ./build/hullbox doctor || true
 
