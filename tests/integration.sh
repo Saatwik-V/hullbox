@@ -63,6 +63,10 @@ tn() { local d=$1; shift; if "$@" >/dev/null 2>&1; then bad "$d" "command unexpe
 
 run()  { timeout 60 "$HB" run --no-limits --net none --rm "$@" 2>&1; }
 runq() { timeout 60 "$HB" run --no-limits --net none --rm "$@" 2>/dev/null; }
+# Every request in these tests goes to a server the test itself started, on this machine or
+# on the private container bridge, so plain HTTP is the right protocol for them.
+local_url() { printf 'http://%s/' "$1"; } # NOSONAR
+
 status_of() { "$HB" inspect "$1" 2>/dev/null | awk '/^status /{ sub(/^status +/, ""); print }'; }
 wait_for() { # wait_for SECONDS COMMAND...
 	local n=$(( $1 * 10 )); shift
@@ -307,6 +311,32 @@ PY
 	tn "inspect of a path is refused" "$HB" inspect ../../etc/passwd
 fi
 
+# --- 6b. AppArmor ------------------------------------------------------------------
+if begin apparmor; then heading "AppArmor: the second wall behind seccomp"
+	if ! "$HB" doctor 2>&1 | grep -q "\[ok\] AppArmor"; then
+		skipt "AppArmor tests" "AppArmor is not enabled in this kernel or apparmor_parser is missing"
+		out=$("$HB" run --net none --rm --apparmor on probe /bin/probe basics 2>&1); rc=$?
+		eq "--apparmor on is an error where AppArmor is not available" 125 $rc
+		match "and says why" "AppArmor" "$out"
+		match "--apparmor auto simply runs without it" "^ok" "$("$HB" run --net none --rm probe /bin/probe basics 2>&1)"
+	else
+		out=$("$HB" run --net none --rm probe /bin/probe apparmor 2>&1)
+		match "a container's program runs under the hullbox profile in enforce mode" "label hullbox-[0-9a-f]{8} \(enforce\)" "$out"
+		match "--apparmor off runs it unconfined" "label unconfined" "$("$HB" run --net none --rm --apparmor off probe /bin/probe apparmor 2>&1)"
+		"$HB" run -d --net none --name aa1 probe /bin/sleep 60 >/dev/null
+		match "exec joins the same profile" "label hullbox-[0-9a-f]{8} \(enforce\)" "$("$HB" exec aa1 /bin/probe apparmor 2>&1)"
+		match "inspect shows the profile" "apparmor +hullbox-[0-9a-f]{8}" "$("$HB" inspect aa1 2>&1)"
+		"$HB" stop aa1 >/dev/null 2>&1; "$HB" rm aa1 >/dev/null 2>&1
+		# Signalling PID 1 is allowed by capabilities and the filter; the profile is what refuses it.
+		match "signalling the unconfined PID 1 is denied under the profile" "denied errno=13" "$("$HB" run --net none --rm probe /bin/probe signal-init 2>&1)"
+		match "and allowed with the profile off (so the profile is what blocks it)" "allowed" "$("$HB" run --net none --rm --apparmor off probe /bin/probe signal-init 2>&1)"
+		match "everyday system calls still work under the profile" "^ok" "$("$HB" run --net none --rm probe /bin/probe common 2>&1)"
+		for t in basics denied caps masked chroot-escape devices; do
+			match "probe $t under the profile" "^ok" "$("$HB" run --net none --rm probe /bin/probe $t 2>&1)"
+		done
+	fi
+fi
+
 # --- 7. robustness ------------------------------------------------------------------
 if begin robustness; then heading "robustness: crashes, limits on output, many containers"
 	"$HB" run -d --no-limits --net none --name victim busybox /bin/sleep 300 >/dev/null
@@ -377,17 +407,63 @@ if begin network; then heading "networking: bridge, port publishing, NAT"
 		ip=$("$HB" ps | awk '$2=="web"{print $5}')
 		match "the container has an IP in ps" "10\.88\.0\." "$ip"
 		if command -v curl >/dev/null; then
-			match "published port reachable via 127.0.0.1" "hello-net" "$(curl -s -m 3 http://127.0.0.1:18081/)"
-			match "reachable directly by container IP" "hello-net" "$(curl -s -m 3 http://$ip/)"
+			match "published port reachable via 127.0.0.1" "hello-net" "$(curl -s -m 3 "$(local_url 127.0.0.1:18081)")"
+			match "reachable directly by container IP" "hello-net" "$(curl -s -m 3 "$(local_url "$ip")")"
 		fi
-		out=$("$HB" run --no-limits --rm busybox /bin/busybox wget -q -O- -T 3 "http://$ip/" 2>&1)
-		match "another container reaches it" "hello-net" "$out"
+		out=$("$HB" run --no-limits --rm busybox /bin/busybox wget -q -O- -T 3 "$(local_url "$ip")" 2>&1)
+		nomatch "another container does NOT reach it by default (isolated)" "hello-net" "$out"
+		out=$("$HB" run --no-limits --rm --link web busybox /bin/busybox wget -q -O- -T 3 "$(local_url "$ip")" 2>&1)
+		match "--link web lets a container reach it" "hello-net" "$out"
+		out=$("$HB" run --no-limits --rm --link web busybox /bin/sh -c 'ping -c1 -W2 '"$ip"' | tail -1' 2>&1)
+		match "and ping works to a linked container" "round-trip|1 packets received|1 received" "$out"
+		"$HB" run -d --no-limits --name linked --link web busybox /bin/sleep 60 >/dev/null
+		# web may still remember the MAC of an earlier container that had this address
+		webpid=$("$HB" inspect web | awk '/^init pid/{print $3}')
+		nsenter -t "$webpid" -n ip neigh flush all 2>/dev/null
+		out=$("$HB" exec web /bin/busybox ping -c1 -W2 "$("$HB" ps | awk '$2=="linked"{print $5}')" 2>&1 | tail -1)
+		match "a link works in both directions" "round-trip|1 packets received|1 received" "$out"
+		"$HB" stop linked >/dev/null 2>&1; "$HB" rm linked >/dev/null 2>&1
+		tn "--link to a container that does not exist" "$HB" run --no-limits --rm --link nosuchthing busybox /bin/true
+		tn "--link needs the bridge network" "$HB" run --no-limits --rm --net none --link web busybox /bin/true
+		# services on the host are closed to containers unless asked for
+		if command -v python3 >/dev/null; then
+			python3 -c '
+import http.server, socketserver
+socketserver.TCPServer.allow_reuse_address = True
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200); self.end_headers(); self.wfile.write(b"host-secret\n")
+    def log_message(self, *a): pass
+socketserver.TCPServer(("0.0.0.0", 18099), H).serve_forever()' >/dev/null 2>&1 &
+			hostsrv=$!
+			sleep 1
+			match "(the host service answers on the host itself)" "host-secret" "$(curl -s -m 3 "$(local_url 127.0.0.1:18099)" 2>&1)"
+			out=$("$HB" run --no-limits --rm busybox /bin/busybox wget -q -O- -T 3 "$(local_url 10.88.0.1:18099)" 2>&1)
+			nomatch "a container cannot open a connection to a host service" "host-secret" "$out"
+			out=$("$HB" run --no-limits --rm --allow-host busybox /bin/busybox wget -q -O- -T 3 "$(local_url 10.88.0.1:18099)" 2>&1)
+			match "--allow-host lets it" "host-secret" "$out"
+			kill $hostsrv 2>/dev/null; wait $hostsrv 2>/dev/null
+		fi
+		# a container may only send from its own address
+		"$HB" run -d --no-limits --name spoofer busybox /bin/sleep 60 >/dev/null
+		initpid=$("$HB" inspect spoofer | awk '/^init pid/{print $3}')
+		if [[ -n "$initpid" ]] && command -v nsenter >/dev/null; then
+			sip=$("$HB" ps | awk '$2=="spoofer"{print $5}')
+			nsenter -t "$initpid" -n ip addr add 10.88.0.222/24 dev eth0 2>/dev/null
+			out=$(nsenter -t "$initpid" -n ping -c1 -W2 -I "$sip" 10.88.0.1 2>&1 | tail -1)
+			match "(a container can ping the bridge from its own address)" "rtt|round-trip" "$out"
+			out=$(nsenter -t "$initpid" -n ping -c1 -W2 -I 10.88.0.222 10.88.0.1 2>&1 | tail -1)
+			nomatch "a packet with someone else's source address is dropped" "rtt|round-trip" "$out"
+		else
+			skipt "address spoofing test" "no nsenter or no pid"
+		fi
+		"$HB" stop spoofer >/dev/null 2>&1; "$HB" rm spoofer >/dev/null 2>&1
 		if command -v iptables >/dev/null; then
 			# Docker sets the iptables FORWARD policy to DROP, and a drop there beats
 			# any accept in Hullbox's own nftables table. Hullbox has to cope.
 			was=$(iptables -S FORWARD | sed -n 's/^-P FORWARD //p')
 			iptables -P FORWARD DROP
-			out=$("$HB" run --no-limits --rm busybox /bin/busybox wget -q -O- -T 3 "http://$ip/" 2>&1)
+			out=$("$HB" run --no-limits --rm --link web busybox /bin/busybox wget -q -O- -T 3 "$(local_url "$ip")" 2>&1)
 			match "containers still talk when another firewall drops forwarded packets" "hello-net" "$out"
 			for d in -i -o; do iptables -D FORWARD $d hullbox0 -j ACCEPT 2>/dev/null; done
 			iptables -P FORWARD "${was:-ACCEPT}"
@@ -401,6 +477,9 @@ if begin network; then heading "networking: bridge, port publishing, NAT"
 		eq "stopping removes the virtual cable" "0" "$(ip -br link | grep -c '^vh')"
 		if command -v nft >/dev/null; then
 			eq "and the port mapping" "0" "$(nft list map ip hullbox portmap 2>/dev/null | grep -c 'tcp \.')"
+			eq "and its firewall rows (members)" "0" "$(nft list set bridge hullbox_br members 2>/dev/null | grep -c 'vh')"
+			eq "and its link pairs" "0" "$(nft list set bridge hullbox_br peers 2>/dev/null | grep -c '10\.88')"
+			eq "and its host-access row" "0" "$(nft list set inet hullbox_fw hostok 2>/dev/null | grep -c '10\.88')"
 		fi
 		# addresses are unique across parallel starts
 		for i in 1 2 3 4 5 6; do "$HB" run -d --no-limits --name n$i busybox /bin/sleep 60 >/dev/null & done; wait

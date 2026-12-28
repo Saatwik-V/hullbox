@@ -454,6 +454,23 @@ static int monitor_main(struct mon *M)
 		free(text);
 	}
 
+	M->m.apparmor[0] = '\0';
+	if (o->apparmor) {
+		char aaerr[200] = "";
+		int aa = apparmor_prepare(M->m.apparmor, aaerr, sizeof(aaerr));
+
+		if (aa != 0)
+			M->m.apparmor[0] = '\0';
+		if (aa < 0 || (aa > 0 && o->apparmor == 2)) {
+			if (o->apparmor == 2) {
+				fail_start(M, "cannot confine the container with AppArmor", aaerr);
+				return -1;
+			}
+			warnx_("AppArmor is not applied: %s", aaerr);
+		}
+	}
+	l.apparmor = M->m.apparmor[0] ? M->m.apparmor : NULL;
+
 	l.o = o;
 	l.img = &M->img;
 	snprintf(l.cdir, sizeof(l.cdir), "%s", M->cdir);
@@ -483,7 +500,7 @@ static int monitor_main(struct mon *M)
 	M->m.init_start = proc_starttime(M->pid);
 
 	if (M->m.net == NET_BRIDGE) {
-		if (net_attach(&M->m, M->pid, o->ports, o->nports) < 0) {
+		if (net_attach(&M->m, M->pid, o) < 0) {
 			kill(M->pid, SIGKILL);
 			waitpid(M->pid, NULL, 0);
 			fail_start(M, "network setup failed", M->m.error[0] ? M->m.error : NULL);
@@ -573,16 +590,20 @@ static void usage_run(void)
 "      --pids N            limit on processes and threads (default 512)\n"
 "      --cpus N            CPU limit, e.g. 0.5 or 2\n"
 "      --net MODE          bridge (default), host or none\n"
+"      --link NAME         let this container and the running container NAME talk to each\n"
+"                          other (repeatable); containers are isolated by default\n"
+"      --allow-host        let this container open connections to services on the host\n"
 "      --read-only         make the root file system read-only\n"
 "      --rm                remove the container when it exits\n"
 "      --stop-timeout S    seconds to wait after SIGTERM before SIGKILL (default 10)\n"
 "      --seccomp on|off    system call filter (default on; off is for debugging)\n"
+"      --apparmor MODE     auto (default: use it if the kernel has AppArmor), on or off\n"
 "      --no-limits         skip cgroups (for hosts without cgroup v2)\n"
 "      --log-max SIZE      stop saving output after this much (default 64m)\n",
 	      stderr);
 }
 
-enum { O_HOSTNAME = 256, O_PIDS, O_CPUS, O_NET, O_RO, O_RM, O_STOPT, O_SECCOMP, O_NOLIM, O_LOGMAX };
+enum { O_HOSTNAME = 256, O_PIDS, O_CPUS, O_NET, O_RO, O_RM, O_STOPT, O_SECCOMP, O_NOLIM, O_LOGMAX, O_LINK, O_ALLOWHOST, O_APPARMOR };
 
 static void parse_volume(struct run_opts *o, const char *arg)
 {
@@ -625,12 +646,14 @@ static void parse_run(int argc, char **argv, struct run_opts *o)
 		{ "hostname", 1, 0, O_HOSTNAME }, { "pids", 1, 0, O_PIDS }, { "cpus", 1, 0, O_CPUS },
 		{ "net", 1, 0, O_NET }, { "read-only", 0, 0, O_RO }, { "rm", 0, 0, O_RM },
 		{ "stop-timeout", 1, 0, O_STOPT }, { "seccomp", 1, 0, O_SECCOMP },
-		{ "no-limits", 0, 0, O_NOLIM }, { "log-max", 1, 0, O_LOGMAX }, { 0, 0, 0, 0 },
+		{ "no-limits", 0, 0, O_NOLIM }, { "log-max", 1, 0, O_LOGMAX },
+		{ "apparmor", 1, 0, O_APPARMOR }, { "link", 1, 0, O_LINK }, { "allow-host", 0, 0, O_ALLOWHOST }, { 0, 0, 0, 0 },
 	};
 	bool limits_asked = false;
 	int c;
 
 	o->seccomp = true;
+	o->apparmor = 1;
 	o->use_limits = true;
 	o->net = NET_BRIDGE;
 	o->stop_grace = DEFAULT_STOP_GRACE;
@@ -717,7 +740,21 @@ static void parse_run(int argc, char **argv, struct run_opts *o)
 			else if (!strcmp(optarg, "off")) o->seccomp = false;
 			else die("bad --seccomp '%s': use on or off", optarg);
 			break;
+		case O_APPARMOR:
+			if (!strcmp(optarg, "auto")) o->apparmor = 1;
+			else if (!strcmp(optarg, "on")) o->apparmor = 2;
+			else if (!strcmp(optarg, "off")) o->apparmor = 0;
+			else die("bad --apparmor '%s': use auto, on or off", optarg);
+			break;
 		case O_NOLIM: o->use_limits = false; break;
+		case O_LINK:
+			if (!valid_name(optarg) && !valid_id(optarg))
+				die("bad --link '%s': expected a container name or id", optarg);
+			if (o->nlinks >= MAX_LINKS)
+				die("too many --link options");
+			o->links[o->nlinks++] = xstrdup(optarg);
+			break;
+		case O_ALLOWHOST: o->allow_host = true; break;
 		case O_LOGMAX:
 			if (parse_size(optarg, &o->log_max) < 0)
 				die("bad --log-max '%s'", optarg);
@@ -746,6 +783,12 @@ static void parse_run(int argc, char **argv, struct run_opts *o)
 		o->net = NET_BRIDGE;
 		o->net_explicit = true;
 	}
+	if (o->nlinks > 0 || o->allow_host) {
+		if (o->net_explicit && o->net != NET_BRIDGE)
+			die("--link and --allow-host need --net bridge");
+		o->net = NET_BRIDGE;
+		o->net_explicit = true;
+	}
 	if (limits_asked) {
 		if (!o->use_limits)
 			die("--no-limits cannot be combined with --memory, --pids or --cpus");
@@ -768,6 +811,15 @@ int cmd_run(int argc, char **argv)
 		die("-t needs a terminal; run it from a terminal, or add -d");
 
 	state_init();
+	for (int i = 0; i < o->nlinks; i++) {
+		struct meta peer;
+
+		meta_resolve(o->links[i], &peer);
+		if (!meta_alive(&peer) || peer.net != NET_BRIDGE || !peer.ip[0])
+			die("cannot link to '%s': it is not a running container on the bridge network",
+			    o->links[i]);
+		snprintf(o->link_ip[i], sizeof(o->link_ip[i]), "%s", peer.ip);
+	}
 	M->o = o;
 	if (image_load(o->image, &M->img) < 0)
 		die("no such image: %s (see: hullbox images)", o->image);

@@ -15,6 +15,7 @@ fi
 mount -t proc proc /proc; mount -t sysfs sys /sys; mount -t devtmpfs dev /dev
 mkdir -p /dev/pts; mount -t devpts devpts /dev/pts
 mount -t cgroup2 none /sys/fs/cgroup
+mount -t securityfs none /sys/kernel/security 2>/dev/null
 mount -t tmpfs tmpfs /tmp; mount -t tmpfs tmpfs /var/lib
 mkdir -p /var/lib/hullbox
 insmod /mods/overlay.ko 2>&1
@@ -81,6 +82,19 @@ mon=$(ps | sed -n 's/^ *\([0-9]*\) .*hullbox run.*--name orphan.*/\1/p' | head -
 kill -9 $mon; sleep 1
 eq "no sleep survives" "0" "$(ps | grep -c '[s]leep 300')"
 eq "ps reports it dead" "dead" "$(inspect_status orphan)"
+
+echo "-- AppArmor"
+eq "the kernel has AppArmor enabled" "Y" "$(cat /sys/module/apparmor/parameters/enabled 2>/dev/null)"
+has "doctor sees it" "\[ok\] AppArmor" "$($H doctor 2>&1)"
+has "a program runs under the hullbox profile (enforce)" "label hullbox-[0-9a-f]{8} \(enforce\)" "$($H run --net none --rm probe /bin/probe apparmor 2>&1)"
+has "--apparmor off runs it unconfined" "label unconfined" "$($H run --net none --rm --apparmor off probe /bin/probe apparmor 2>&1)"
+has "signalling the unconfined PID 1 is denied under the profile" "denied errno=13" "$($H run --net none --rm probe /bin/probe signal-init 2>&1)"
+has "and allowed without it" "allowed" "$($H run --net none --rm --apparmor off probe /bin/probe signal-init 2>&1)"
+has "everyday system calls still work under the profile" "^ok" "$($H run --net none --rm probe /bin/probe common 2>&1)"
+$H run -d --net none --name aa1 probe /bin/sleep 300 >/dev/null
+has "exec joins the profile" "label hullbox-[0-9a-f]{8} \(enforce\)" "$($H exec aa1 /bin/probe apparmor 2>&1)"
+$H stop aa1 >/dev/null 2>&1
+has "stop reaches a confined program" "exited" "$(inspect_status aa1)"
 
 echo "VMTEST RESULT: $pass passed, $fail failed"
 poweroff -f

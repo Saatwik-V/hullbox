@@ -128,7 +128,9 @@ Last, just before `exec`: capabilities are reduced to Docker's default 14 and th
 get more; `PR_SET_NO_NEW_PRIVS` is set (required for an unprivileged seccomp filter,
 and it stops setuid escalation); the seccomp filter is loaded.
 
-The filter is described in *The seccomp filter* below.
+The filter is described in *The seccomp filter* below. Where the kernel has AppArmor,
+the program is also put under a profile (*AppArmor* below) by writing `exec <profile>` to
+`/proc/self/attr/apparmor/exec` just before the final `exec`; it takes effect on that exec.
 
 ### 7. Init and the program (`container.c`)
 
@@ -219,6 +221,22 @@ SETFCAP, SETPCAP, NET_BIND_SERVICE, SYS_CHROOT, KILL, AUDIT_WRITE`: the set Dock
 bounding set. These are capabilities *inside the user namespace*; they act only on the
 container's own resources.
 
+### AppArmor (`apparmor.c`, `src/apparmor-profile.txt`)
+
+The profile text is embedded at build time (`tools/gen-profile.sh`). Its name is
+`hullbox-` plus a hash of the text, so a changed profile loads under a new name and never
+mixes with an older one. `hullbox run` checks `/sys/module/apparmor/parameters/enabled`,
+writes the profile under the state directory, loads it with `apparmor_parser -r` (under a
+lock, so two starts do not race) and confirms in `/sys/kernel/security/apparmor/profiles`
+that it is in enforce mode. Only then does it start the container. In `auto` mode, a
+kernel without AppArmor is silent and a failed load is a warning; in `on` mode both are
+errors (exit 125). The init shim stays unconfined on purpose: it must be able to signal
+the program, and it runs no user code.
+
+What it adds is checked, not assumed: the VM suite boots Ubuntu's own 6.8 kernel with
+AppArmor on and asserts the label, that `exec` joins it, and a denied signal that is
+allowed with `--apparmor off`.
+
 ### cgroup v2 (`cgroup.c`)
 
 `memory.max`, `pids.max`, `cpu.max`; usage from `memory.current`, `memory.peak` and
@@ -248,6 +266,19 @@ sees `0::/`, not the host's layout.
   `(container ip, container port)`; DNAT in `prerouting` for outside traffic and in
   `output` for the host's own `127.0.0.1` (which needs `route_localnet` on the bridge),
   and masquerade for outbound traffic. Removing a container deletes exactly its map entries.
+* **Isolation** (tables `bridge hullbox_br` and `inet hullbox_fw`, loaded with the bridge).
+  Frames between two containers are switched by the bridge and never reach the host's IP
+  stack, so only a bridge-family rule can see them. `forward` drops any frame from one
+  container port to another except the pairs in the `peers` set (`--link` adds both
+  directions); `prerouting` drops a frame whose IP or ARP sender address is not the one in
+  the `members` set for that port (a `ifname . ipv4_addr` row per container), so a
+  container cannot impersonate the gateway or another container (ARP poisoning of the
+  host). Traffic from a container to the host itself arrives on `hullbox0` and meets the
+  `input` chain of the inet table: replies to connections the host started (this is how
+  published ports and `localhost:PORT` work), a few ICMP and neighbour-discovery types,
+  and the addresses in `hostok` (`--allow-host`) pass; the rest is dropped. Rows are added
+  before the cable is plugged in and removed on detach; a pair is also purged when its
+  address is handed out again, so a new container never inherits a dead one's access.
 * **DNS**: `/etc/resolv.conf` copies the host's real servers from
   `/run/systemd/resolve/resolv.conf`. On Ubuntu `/etc/resolv.conf` points at a stub on
   `127.0.0.53`, an address that means something different inside a container's own
@@ -256,7 +287,7 @@ sees `0::/`, not the host's layout.
   through `$PATH`: this program runs as root and should not execute whatever an
   environment variable points at.
 * If a step fails (a port already published, say) everything done so far is undone: no
-  veth, no address, no map entry is left behind (tested).
+  veth, no address, no map entry and no firewall row is left behind (tested).
 
 ### Terminals (`tty.c`, `exec.c`)
 

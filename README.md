@@ -109,8 +109,9 @@ How the tests were run, what each one proves, and how to run them on your own VM
 ## Limits worth knowing
 
 Hullbox is a learning-grade runtime that takes security seriously, not a hardened
-sandbox. In short: it must run as root, containers share the host kernel, there is no
-AppArmor or SELinux profile, containers on the bridge can reach each other, and images
+sandbox. In short: it must run as root, containers share the host kernel, the
+AppArmor profile is small and applies only where the kernel has AppArmor (no SELinux),
+containers can still reach your LAN and the internet through NAT, and images
 are plain tar files with no registry or signatures. [docs/security.md](docs/security.md)
 lists everything honestly, with the reasoning.
 

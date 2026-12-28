@@ -1,0 +1,47 @@
+# The AppArmor profile Hullbox applies to a container's program at exec.
+# @NAME@ is replaced by "hullbox-" and a hash of this text, so a changed profile is
+# loaded under a new name and never mixes with an older one in the kernel.
+#
+# It is a second wall behind the user namespace, the dropped capabilities and the
+# seccomp allow-list: it does not replace them, and it only helps where AppArmor is
+# enabled in the kernel (Ubuntu: yes; see docs/security.md for what it does and does
+# not add). The rules follow the shape of Docker's default profile.
+#include <tunables/global>
+
+profile @NAME@ flags=(attach_disconnected,mediate_deleted) {
+  #include <abstractions/base>
+
+  # Everything a normal program needs is allowed, and then the dangerous parts are
+  # denied below (a deny always wins over an allow).
+  network,
+  capability,
+  file,
+  umount,
+  unix,
+
+  # No mounting, in any form. The capabilities and the seccomp filter already
+  # refuse these; this is the same rule held by a third, separate mechanism.
+  deny mount,
+  deny umount,
+  deny pivot_root,
+
+  # Kernel control files: the container may read most of /proc and /sys but never
+  # write the parts that change the running kernel.
+  deny @{PROC}/sys/** wklx,
+  deny @{PROC}/sysrq-trigger rwklx,
+  deny @{PROC}/kcore rwklx,
+  deny @{PROC}/kmem rwklx,
+  deny @{PROC}/mem rwklx,
+  deny @{PROC}/kmsg rwklx,
+  deny /sys/** wklx,
+  deny /sys/firmware/** rwklx,
+  deny /sys/kernel/security/** rwklx,
+  deny /sys/kernel/debug/** rwklx,
+
+  # Only processes of the same confined program may trace or signal each other. Signals
+  # may also arrive from the host side (the monitor stops containers with them); a
+  # confined program cannot signal the unconfined init that Hullbox runs as PID 1.
+  ptrace (trace,read,tracedby,readby) peer=@NAME@,
+  signal (receive) peer=unconfined,
+  signal (send,receive) peer=@NAME@,
+}

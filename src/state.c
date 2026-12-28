@@ -79,12 +79,12 @@ int meta_save(const struct meta *m)
 	text = xasprintf(
 		"id=%s\nname=%s\nimage=%s\nstatus=%s\nmonitor_pid=%d\nmonitor_start=%llu\n"
 		"init_pid=%d\ninit_start=%llu\nexit_code=%d\noom_killed=%d\ntty=%d\n"
-		"detached=%d\nlimits=%d\nseccomp=%d\nnet=%s\nip=%s\nports=%s\nmem_limit=%llu\n"
+		"detached=%d\nlimits=%d\nseccomp=%d\napparmor=%s\nnet=%s\nip=%s\nports=%s\nmem_limit=%llu\n"
 		"pids_limit=%u\ncpu_milli=%u\npeak_mem=%llu\ncreated=%lld\nstarted=%lld\n"
 		"finished=%lld\ncmd=%s\nerror=%s\n",
 		m->id, m->name, m->image, m->status, (int)m->monitor_pid, m->monitor_start,
 		(int)m->init_pid, m->init_start, m->exit_code, m->oom_killed, m->tty,
-		m->detached, m->limits, m->seccomp, net_name(m->net), m->ip, m->ports,
+		m->detached, m->limits, m->seccomp, m->apparmor, net_name(m->net), m->ip, m->ports,
 		(unsigned long long)m->mem_limit, m->pids_limit, m->cpu_milli,
 		(unsigned long long)m->peak_mem, (long long)m->created, (long long)m->started,
 		(long long)m->finished, cmd, m->error);
@@ -136,6 +136,7 @@ int meta_load(const char *id, struct meta *m)
 		else if (!strcmp(k, "detached")) m->detached = atoi(v);
 		else if (!strcmp(k, "limits")) m->limits = atoi(v);
 		else if (!strcmp(k, "seccomp")) m->seccomp = atoi(v);
+		else if (!strcmp(k, "apparmor")) set_str(m->apparmor, sizeof(m->apparmor), v);
 		else if (!strcmp(k, "net")) m->net = net_from(v);
 		else if (!strcmp(k, "ip")) set_str(m->ip, sizeof(m->ip), v);
 		else if (!strcmp(k, "ports")) set_str(m->ports, sizeof(m->ports), v);

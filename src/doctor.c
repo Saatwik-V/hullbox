@@ -138,6 +138,12 @@ int cmd_doctor(int argc, char **argv)
 	} else {
 		report("WARN", "bridge networking", why);
 	}
+	if (!apparmor_enabled())
+		report("WARN", "AppArmor", "not enabled in this kernel: containers run without that second wall");
+	else if (!find_tool("apparmor_parser"))
+		report("WARN", "AppArmor", "apparmor_parser missing (sudo apt install apparmor): no profile can be loaded");
+	else
+		report("ok", "AppArmor", "enabled; containers are confined by a profile");
 	if (find_tool("tar") && find_tool("cp"))
 		report("ok", "tar and cp (for import and commit)", NULL);
 	else
