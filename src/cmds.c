@@ -382,6 +382,7 @@ int cmd_inspect(int argc, char **argv)
 	print_time("finished", m.finished);
 	if (m.init_pid && is_running(&m))
 		printf("%-12s %d (host view; uid %u on the host, 0 inside)\n", "init pid", m.init_pid, USERNS_BASE);
+	printf("%-12s %s\n", "apparmor", m.apparmor[0] ? m.apparmor : "none");
 	printf("%-12s %s\n", "network", m.net == NET_HOST ? "host" : m.net == NET_BRIDGE ? "bridge" : "none");
 	if (m.ip[0])
 		printf("%-12s %s\n", "ip", m.ip);

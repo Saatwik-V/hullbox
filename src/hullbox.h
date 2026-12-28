@@ -29,6 +29,7 @@
 #define MAX_PORTS 16
 #define MAX_VOLUMES 16
 #define MAX_LINKS 8
+#define APPARMOR_NAME_LEN 32
 #define MAX_ENV 64
 #define DEFAULT_PIDS 512
 #define DEFAULT_STOP_GRACE 10
@@ -106,6 +107,7 @@ struct meta {
 	bool detached;
 	bool limits;                  /* a cgroup was created */
 	bool seccomp;                 /* the system call filter is on (exec uses the same) */
+	char apparmor[APPARMOR_NAME_LEN]; /* the AppArmor profile the program runs under, or empty */
 	enum net_mode net;
 	char ip[16];
 	char ports[256];              /* "8080:80,9090:90" */
@@ -174,6 +176,13 @@ int net_attach(struct meta *m, pid_t init_pid, const struct run_opts *o);
 void net_detach(const struct meta *m);
 int net_alloc_ip(const char *id, char out[16]);
 
+/* ---- apparmor.c ---- */
+
+bool apparmor_enabled(void);
+/* 0: loaded, name filled in. 1: this kernel has no AppArmor. -1: should work, does not. */
+int apparmor_prepare(char name[APPARMOR_NAME_LEN], char *err, size_t errlen);
+int apparmor_onexec(const char *name);
+
 /* ---- tty.c ---- */
 
 int tty_raw_enter(void);                       /* 0 if stdin is a terminal */
@@ -204,6 +213,7 @@ struct run_opts {
 	char link_ip[MAX_LINKS][16];         /* their addresses, filled in by cmd_run */
 	int nlinks;
 	bool allow_host;                      /* --allow-host: may open connections to the host */
+	int apparmor;                         /* --apparmor: 0 off, 1 auto (default), 2 on */
 	struct volume vols[MAX_VOLUMES];
 	int nvols;
 	char *env[MAX_ENV];
@@ -226,13 +236,14 @@ struct launch {
 	int out_fd;                   /* stdout and stderr */
 	char **envp;
 	char **argv;
+	const char *apparmor;         /* profile to enter at exec, or NULL */
 };
 
 struct launch_error { char step[120]; int err; };
 
 _Noreturn void child_fail(const char *step);
 void rootfs_setup(const struct launch *l);       /* mounts, then pivot_root */
-void drop_privileges(bool use_seccomp);
+void drop_privileges(bool use_seccomp, const char *apparmor_profile);
 void caps_for_program(void);
 int find_and_exec(char *const argv[], char *const envp[]);
 void env_set(char **envp, int *n, int max, const char *kv);

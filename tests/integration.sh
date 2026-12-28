@@ -307,6 +307,32 @@ PY
 	tn "inspect of a path is refused" "$HB" inspect ../../etc/passwd
 fi
 
+# --- 6b. AppArmor ------------------------------------------------------------------
+if begin apparmor; then heading "AppArmor: the second wall behind seccomp"
+	if ! "$HB" doctor 2>&1 | grep -q "\[ok\] AppArmor"; then
+		skipt "AppArmor tests" "AppArmor is not enabled in this kernel or apparmor_parser is missing"
+		out=$("$HB" run --net none --rm --apparmor on probe /bin/probe basics 2>&1); rc=$?
+		eq "--apparmor on is an error where AppArmor is not available" 125 $rc
+		match "and says why" "AppArmor" "$out"
+		match "--apparmor auto simply runs without it" "^ok" "$("$HB" run --net none --rm probe /bin/probe basics 2>&1)"
+	else
+		out=$("$HB" run --net none --rm probe /bin/probe apparmor 2>&1)
+		match "a container's program runs under the hullbox profile in enforce mode" "label hullbox-[0-9a-f]{8} \(enforce\)" "$out"
+		match "--apparmor off runs it unconfined" "label unconfined" "$("$HB" run --net none --rm --apparmor off probe /bin/probe apparmor 2>&1)"
+		"$HB" run -d --net none --name aa1 probe /bin/sleep 60 >/dev/null
+		match "exec joins the same profile" "label hullbox-[0-9a-f]{8} \(enforce\)" "$("$HB" exec aa1 /bin/probe apparmor 2>&1)"
+		match "inspect shows the profile" "apparmor +hullbox-[0-9a-f]{8}" "$("$HB" inspect aa1 2>&1)"
+		"$HB" stop aa1 >/dev/null 2>&1; "$HB" rm aa1 >/dev/null 2>&1
+		# Signalling PID 1 is allowed by capabilities and the filter; the profile is what refuses it.
+		match "signalling the unconfined PID 1 is denied under the profile" "denied errno=13" "$("$HB" run --net none --rm probe /bin/probe signal-init 2>&1)"
+		match "and allowed with the profile off (so the profile is what blocks it)" "allowed" "$("$HB" run --net none --rm --apparmor off probe /bin/probe signal-init 2>&1)"
+		match "everyday system calls still work under the profile" "^ok" "$("$HB" run --net none --rm probe /bin/probe common 2>&1)"
+		for t in basics denied caps masked chroot-escape devices; do
+			match "probe $t under the profile" "^ok" "$("$HB" run --net none --rm probe /bin/probe $t 2>&1)"
+		done
+	fi
+fi
+
 # --- 7. robustness ------------------------------------------------------------------
 if begin robustness; then heading "robustness: crashes, limits on output, many containers"
 	"$HB" run -d --no-limits --net none --name victim busybox /bin/sleep 300 >/dev/null

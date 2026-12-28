@@ -32,6 +32,10 @@ fi
 kmod=${kimg/linux-image/linux-modules}
 (cd "$cache" && ls "${kimg}"_*.deb "${kmod}"_*.deb >/dev/null 2>&1 || apt-get download "$kimg" "$kmod")
 
+# AppArmor's parser and its include files, fetched the same way and extracted into the
+# temporary directory only; the VM test of the profile needs them.
+(cd "$cache" && ls apparmor_*.deb libapparmor1_*.deb >/dev/null 2>&1 || apt-get download apparmor libapparmor1)
+
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 mkdir -p "$tmp/k"
@@ -51,6 +55,15 @@ for b in tar cp; do
 	cp "$(command -v $b)" "$r/usr/bin/"
 	ldd "$(command -v $b)" | grep -o '/[^ ]*' | sort -u | while read -r l; do mkdir -p "$r$(dirname "$l")"; cp -L "$l" "$r$l"; done
 done
+aa=$tmp/aa; mkdir -p "$aa"
+for d in "$cache"/apparmor_*.deb "$cache"/libapparmor1_*.deb; do dpkg-deb -x "$d" "$aa"; done
+cp "$aa/sbin/apparmor_parser" "$r/sbin/"
+LD_LIBRARY_PATH="$aa/usr/lib/x86_64-linux-gnu:$aa/lib/x86_64-linux-gnu" ldd "$aa/sbin/apparmor_parser" | grep -o '/[^ ]*' | sort -u | while read -r l; do
+	mkdir -p "$r$(dirname "$l")"; cp -L "$l" "$r$l" 2>/dev/null || true
+done
+mkdir -p "$r/lib/x86_64-linux-gnu" "$r/usr/lib/x86_64-linux-gnu"
+cp -L "$aa"/usr/lib/x86_64-linux-gnu/libapparmor.so.1 "$r/lib/x86_64-linux-gnu/" "$r/usr/lib/x86_64-linux-gnu/" 2>/dev/null || cp -L "$aa"/usr/lib/x86_64-linux-gnu/libapparmor.so.1 "$r/lib/x86_64-linux-gnu/"
+mkdir -p "$r/etc/apparmor.d"; cp -a "$aa/etc/apparmor.d/abstractions" "$aa/etc/apparmor.d/tunables" "$aa/etc/apparmor.d/abi" "$r/etc/apparmor.d/"
 cp "$top/build/hullbox-static" "$r/bin/hullbox"
 cp "$top/build/probe" "$r/bin/probe"
 cp "$here/init.sh" "$r/init"; chmod +x "$r/init"
@@ -65,5 +78,5 @@ tar --numeric-owner --owner=0 --group=0 -C "$tmp/img" -cf "$r/images/probe.tar" 
 echo "booting $(basename "$kernel") ..."
 timeout "${HB_VM_TIMEOUT:-600}" qemu-system-x86_64 -m 1024 -smp 2 -nographic -no-reboot \
 	-kernel "$kernel" -initrd "$tmp/initrd.gz" \
-	-append "console=ttyS0 panic=-1 quiet loglevel=3 rdinit=/init" | tee "$tmp/out.txt" | grep -E "^(kernel|--|PASS|FAIL|VMTEST)" || true
+	-append "console=ttyS0 panic=-1 quiet loglevel=3 apparmor=1 security=apparmor rdinit=/init" | tee "$tmp/out.txt" | grep -E "^(kernel|--|PASS|FAIL|VMTEST)" || true
 tail -1 < <(grep "VMTEST RESULT" "$tmp/out.txt") | grep -q " 0 failed" || { echo "VM tests failed or did not finish"; exit 1; }

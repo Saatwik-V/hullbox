@@ -8,6 +8,9 @@
  *   probe uring             io_uring_setup: EPERM with the filter on, works with it off
  *   probe keyctl            keyctl: same differential
  *   probe nested-userns     unshare(CLONE_NEWUSER): same differential
+
+ *   probe apparmor          prints the AppArmor label this process runs under
+ *   probe signal-init       signal PID 1: allowed, or denied under the AppArmor profile
  *   probe clone3            clone3 reports ENOSYS so libc falls back
  *   probe caps              no dangerous capability remains
  *   probe masked            /proc/kcore reads empty, /proc/sysrq-trigger and /proc/sys are read-only
@@ -170,6 +173,37 @@ static int differential(const char *what, long r)
 		printf("%s denied errno=%d\n", what, errno);
 	}
 	return 0;
+}
+
+/* Which AppArmor label the kernel says this process has: "unconfined", or the profile
+ * and its mode, as in "hullbox-1a2b3c4d (enforce)". */
+static int apparmor_label(void)
+{
+	static const char *const files[] = { "/proc/self/attr/apparmor/current", "/proc/self/attr/current" };
+
+	for (size_t i = 0; i < sizeof(files) / sizeof(*files); i++) {
+		char buf[256] = "";
+		int fd = open(files[i], O_RDONLY);
+		ssize_t n = fd >= 0 ? read(fd, buf, sizeof(buf) - 1) : -1;
+
+		if (fd >= 0)
+			close(fd);
+		if (n > 0) {
+			buf[strcspn(buf, "\n")] = '\0';
+			printf("label %s\n", buf);
+			return 0;
+		}
+	}
+	puts("label none");
+	return 0;
+}
+
+/* PID 1 in a container is Hullbox's own small init, which runs unconfined; the program
+ * runs under the AppArmor profile, which has no rule allowing a signal to it. SIGURG is
+ * ignored by default, so a delivered one does nothing. */
+static int signal_init(void)
+{
+	return differential("signal to PID 1", kill(1, SIGURG));
 }
 
 static int uring(void)
@@ -499,6 +533,8 @@ int main(int argc, char **argv)
 	setvbuf(stdout, NULL, _IONBF, 0);
 	if (!strcmp(argv[1], "basics")) return basics();
 	if (!strcmp(argv[1], "denied")) return denied();
+	if (!strcmp(argv[1], "apparmor")) return apparmor_label();
+	if (!strcmp(argv[1], "signal-init")) return signal_init();
 	if (!strcmp(argv[1], "uring")) return uring();
 	if (!strcmp(argv[1], "keyctl")) return keyctl();
 	if (!strcmp(argv[1], "nested-userns")) return nested_userns();

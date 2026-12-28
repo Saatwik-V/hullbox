@@ -454,6 +454,23 @@ static int monitor_main(struct mon *M)
 		free(text);
 	}
 
+	M->m.apparmor[0] = '\0';
+	if (o->apparmor) {
+		char aaerr[200] = "";
+		int aa = apparmor_prepare(M->m.apparmor, aaerr, sizeof(aaerr));
+
+		if (aa != 0)
+			M->m.apparmor[0] = '\0';
+		if (aa < 0 || (aa > 0 && o->apparmor == 2)) {
+			if (o->apparmor == 2) {
+				fail_start(M, "cannot confine the container with AppArmor", aaerr);
+				return -1;
+			}
+			warnx_("AppArmor is not applied: %s", aaerr);
+		}
+	}
+	l.apparmor = M->m.apparmor[0] ? M->m.apparmor : NULL;
+
 	l.o = o;
 	l.img = &M->img;
 	snprintf(l.cdir, sizeof(l.cdir), "%s", M->cdir);
@@ -580,12 +597,13 @@ static void usage_run(void)
 "      --rm                remove the container when it exits\n"
 "      --stop-timeout S    seconds to wait after SIGTERM before SIGKILL (default 10)\n"
 "      --seccomp on|off    system call filter (default on; off is for debugging)\n"
+"      --apparmor MODE     auto (default: use it if the kernel has AppArmor), on or off\n"
 "      --no-limits         skip cgroups (for hosts without cgroup v2)\n"
 "      --log-max SIZE      stop saving output after this much (default 64m)\n",
 	      stderr);
 }
 
-enum { O_HOSTNAME = 256, O_PIDS, O_CPUS, O_NET, O_RO, O_RM, O_STOPT, O_SECCOMP, O_NOLIM, O_LOGMAX, O_LINK, O_ALLOWHOST };
+enum { O_HOSTNAME = 256, O_PIDS, O_CPUS, O_NET, O_RO, O_RM, O_STOPT, O_SECCOMP, O_NOLIM, O_LOGMAX, O_LINK, O_ALLOWHOST, O_APPARMOR };
 
 static void parse_volume(struct run_opts *o, const char *arg)
 {
@@ -629,12 +647,13 @@ static void parse_run(int argc, char **argv, struct run_opts *o)
 		{ "net", 1, 0, O_NET }, { "read-only", 0, 0, O_RO }, { "rm", 0, 0, O_RM },
 		{ "stop-timeout", 1, 0, O_STOPT }, { "seccomp", 1, 0, O_SECCOMP },
 		{ "no-limits", 0, 0, O_NOLIM }, { "log-max", 1, 0, O_LOGMAX },
-		{ "link", 1, 0, O_LINK }, { "allow-host", 0, 0, O_ALLOWHOST }, { 0, 0, 0, 0 },
+		{ "apparmor", 1, 0, O_APPARMOR }, { "link", 1, 0, O_LINK }, { "allow-host", 0, 0, O_ALLOWHOST }, { 0, 0, 0, 0 },
 	};
 	bool limits_asked = false;
 	int c;
 
 	o->seccomp = true;
+	o->apparmor = 1;
 	o->use_limits = true;
 	o->net = NET_BRIDGE;
 	o->stop_grace = DEFAULT_STOP_GRACE;
@@ -720,6 +739,12 @@ static void parse_run(int argc, char **argv, struct run_opts *o)
 			if (!strcmp(optarg, "on")) o->seccomp = true;
 			else if (!strcmp(optarg, "off")) o->seccomp = false;
 			else die("bad --seccomp '%s': use on or off", optarg);
+			break;
+		case O_APPARMOR:
+			if (!strcmp(optarg, "auto")) o->apparmor = 1;
+			else if (!strcmp(optarg, "on")) o->apparmor = 2;
+			else if (!strcmp(optarg, "off")) o->apparmor = 0;
+			else die("bad --apparmor '%s': use auto, on or off", optarg);
 			break;
 		case O_NOLIM: o->use_limits = false; break;
 		case O_LINK:

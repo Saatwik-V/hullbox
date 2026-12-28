@@ -111,7 +111,7 @@ static void enter_and_run(const struct meta *m, int nsfd[NNS], int cgfd, bool tt
 			close(sock);
 		if (chdir(workdir[0] ? workdir : "/") < 0)
 			TRY(-1);
-		drop_privileges(m->seccomp);
+		drop_privileges(m->seccomp, m->apparmor);
 		find_and_exec(argv, envp);
 		fprintf(stderr, "hullbox: exec: %s: %s\n", argv[0], strerror(errno));
 		_exit(errno == ENOENT ? 127 : 126);

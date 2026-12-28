@@ -54,10 +54,15 @@ static const uint64_t keep_caps =
 	1ULL << CAP_SETPCAP | 1ULL << CAP_NET_BIND_SERVICE | 1ULL << CAP_SYS_CHROOT |
 	1ULL << CAP_KILL | 1ULL << CAP_AUDIT_WRITE;
 
-void drop_privileges(bool use_seccomp)
+void drop_privileges(bool use_seccomp, const char *apparmor_profile)
 {
 	struct __user_cap_header_struct head = { .version = _LINUX_CAPABILITY_VERSION_3 };
 	struct __user_cap_data_struct caps[2];
+
+	/* The program is confined by AppArmor from its exec on; the profile name is only
+	 * recorded here, and takes effect with the exec that follows. */
+	if (apparmor_profile && apparmor_profile[0])
+		TRY(apparmor_onexec(apparmor_profile));
 
 	/* The bounding set caps what any later exec can gain, even by running a
 	 * setuid program. */
@@ -251,7 +256,7 @@ _Noreturn static void container_main(const struct launch *l)
 		TRY(slave);
 	}
 
-	drop_privileges(o->seccomp);
+	drop_privileges(o->seccomp, l->apparmor);
 
 	/* Block first: a blocked signal waits for sigwaitinfo, even for PID 1. */
 	sigfillset(&all);

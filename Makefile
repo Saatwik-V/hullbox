@@ -3,7 +3,9 @@ CFLAGS  ?= -O2 -g
 WARN    := -std=gnu11 -Wall -Wextra -Wshadow -Wformat=2 -Wstrict-prototypes
 SRC     := $(wildcard src/*.c)
 HDR     := $(wildcard src/*.h)
-INC     := build/seccomp-allow.inc
+SECINC  := build/seccomp-allow.inc
+AAINC   := build/apparmor-profile.inc
+INC     := $(SECINC) $(AAINC)
 PREFIX  ?= /usr/local
 
 all: build/hullbox
@@ -12,8 +14,12 @@ build:
 	mkdir -p build
 
 # The syscall allow-list is plain text; this turns it into a C include.
-$(INC): src/seccomp-allow.txt tools/gen-allowlist.sh | build
+$(SECINC): src/seccomp-allow.txt tools/gen-allowlist.sh | build
 	tools/gen-allowlist.sh src/seccomp-allow.txt > $@
+
+# The AppArmor profile is plain text too, embedded as a string.
+$(AAINC): src/apparmor-profile.txt tools/gen-profile.sh | build
+	tools/gen-profile.sh src/apparmor-profile.txt > $@
 
 build/hullbox: $(SRC) $(HDR) $(INC) | build
 	$(CC) $(CFLAGS) $(WARN) $(LDFLAGS) -Ibuild -o $@ $(SRC)
