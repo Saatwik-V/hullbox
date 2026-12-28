@@ -20,6 +20,10 @@
  *  - Published ports (-p 8080:80) are one row in an nftables map: "tcp 8080 ->
  *    10.88.0.2:80". Adding and removing a container adds and removes its rows,
  *    with no rule numbers to keep track of.
+ *  - Isolation. By default a container cannot talk to another container, cannot open
+ *    a connection to a service on the host, and cannot use an address that is not its
+ *    own. Two more tables do this, again with one row per container (see "isolation"
+ *    below); `--link NAME` and `--allow-host` add the rows that open a path.
  *
  * The work is done by `ip`, `nft` and `nsenter`, called directly with fixed
  * arguments, never through a shell.
@@ -36,6 +40,8 @@
 #include <unistd.h>
 
 #define TABLE "hullbox"
+#define BR_TABLE "hullbox_br"
+#define FW_TABLE "hullbox_fw"
 
 static const char *tool(const char *name)
 {
@@ -110,6 +116,80 @@ static const char nft_rules[] =
 	"	}\n"
 	"}\n";
 
+/* ---- isolation ----
+ *
+ * Frames between two containers never reach the host's IP stack: the bridge switches
+ * them, so only a rule in the bridge family sees them. That table does three things.
+ *   members   one row per container: its veth name and its address.
+ *   prerouting  drops a frame from a container's port if its IP or ARP sender address
+ *             is not the one in `members` for that port (so a container cannot claim
+ *             the gateway's address, or another container's, and poison ARP caches).
+ *   forward   drops every frame that goes from one container port to another, except
+ *             between the pairs in `peers` (the rows `--link` adds, in both directions).
+ *
+ * Traffic from a container to the host itself arrives on the bridge interface and is
+ * dealt with by an inet table (IPv4 and IPv6): replies to connections the host started
+ * (published ports), ping, and neighbour discovery pass; everything else is dropped
+ * unless the container is in `hostok` (`--allow-host`). Traffic going *through* the host
+ * to the outside world is not touched. */
+static const char br_rules[] =
+	"table bridge " BR_TABLE " {\n"
+	"	set members {\n"
+	"		type ifname . ipv4_addr\n"
+	"	}\n"
+	"	set peers {\n"
+	"		type ipv4_addr . ipv4_addr\n"
+	"	}\n"
+	"	chain prerouting {\n"
+	"		type filter hook prerouting priority -200; policy accept;\n"
+	"		iifname \"vh*\" ether type ip iifname . ip saddr != @members drop\n"
+	"		iifname \"vh*\" ether type arp arp saddr ip != 0.0.0.0 iifname . arp saddr ip != @members drop\n"
+	"	}\n"
+	"	chain forward {\n"
+	"		type filter hook forward priority -200; policy accept;\n"
+	"		ether type ip ip saddr . ip daddr @peers accept\n"
+	"		ether type arp arp saddr ip . arp daddr ip @peers accept\n"
+	"		iifname \"vh*\" oifname \"vh*\" drop\n"
+	"	}\n"
+	"}\n";
+
+static const char fw_rules[] =
+	"table inet " FW_TABLE " {\n"
+	"	set hostok {\n"
+	"		type ipv4_addr\n"
+	"	}\n"
+	"	chain input {\n"
+	"		type filter hook input priority filter; policy accept;\n"
+	"		iifname \"" BRIDGE_NAME "\" ct state established,related accept\n"
+	"		iifname \"" BRIDGE_NAME "\" ip saddr @hostok accept\n"
+	"		iifname \"" BRIDGE_NAME "\" icmp type { echo-request, destination-unreachable, time-exceeded } accept\n"
+	"		iifname \"" BRIDGE_NAME "\" icmpv6 type { echo-request, destination-unreachable, packet-too-big, time-exceeded, nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit } accept\n"
+	"		iifname \"" BRIDGE_NAME "\" drop\n"
+	"	}\n"
+	"}\n";
+
+/* Loads a table from a text file unless it is already there. Not from stdin: see below. */
+static int ensure_table(const char *family, const char *table, const char *rules, const char *file,
+			char *err, size_t errlen)
+{
+	char *list[] = { "nft", "list", "table", (char *)family, (char *)table, NULL };
+	char *path, *load[] = { "nft", "-f", NULL, NULL };
+	int bad;
+
+	if (nft_(list, NULL) == 0)
+		return 0;
+	path = xasprintf("%s/%s", state_root(), file);
+	load[2] = path;
+	bad = write_file_atomic(path, rules, 0600) < 0 || nft_(load, NULL) != 0;
+	free(path);
+	if (bad) {
+		snprintf(err, errlen, "cannot load the %s isolation rules: %.150s (is the nf_tables %s "
+			 "support available?)", family, tool_error[0] ? tool_error : "no message", family);
+		return -1;
+	}
+	return 0;
+}
+
 /* Another firewall may drop forwarded packets by default. Docker does: it sets the
  * iptables FORWARD policy to DROP. In nftables a drop in any table wins over an
  * accept in ours, so on such a host containers cannot reach each other or the
@@ -175,8 +255,86 @@ static int ensure_bridge(char *err, size_t errlen)
 			return -1;
 		}
 	}
+	if (ensure_table("bridge", BR_TABLE, br_rules, "nft-br-rules", err, errlen) < 0 ||
+	    ensure_table("inet", FW_TABLE, fw_rules, "nft-fw-rules", err, errlen) < 0)
+		return -1; /* no isolation, no container: never start one that is open by accident */
 	allow_forwarding();
 	return 0;
+}
+
+/* ---- the rows that belong to one container ---- */
+
+/* Removes every `--link` pair that mentions this address. nft cannot delete by half a
+ * key, so read the set back; its elements print as "a . b, c . d". Also run when an
+ * address is handed out again, in case a container that died without cleaning up left
+ * a pair behind: a new owner of the address must not inherit its access. */
+static void purge_peers(const char *ip)
+{
+	static char out[65536];
+	char *list[] = { "nft", "list", "set", "bridge", BR_TABLE, "peers", NULL };
+	char *p, *end, *save = NULL;
+
+	if (run_tool_out(tool("nft"), list, out, sizeof(out)) != 0)
+		return;
+	p = strstr(out, "elements = {");
+	if (!p || !(p = strchr(p, '{')) || !(end = strchr(p, '}')))
+		return;
+	*end = '\0';
+	for (char *item = strtok_r(p + 1, ",", &save); item; item = strtok_r(NULL, ",", &save)) {
+		char a[16], b[16], elem[64];
+		char *rm[] = { "nft", "delete", "element", "bridge", BR_TABLE, "peers", elem, NULL };
+
+		if (sscanf(item, " %15[0-9.] . %15[0-9.]", a, b) != 2 || (strcmp(a, ip) && strcmp(b, ip)))
+			continue;
+		snprintf(elem, sizeof(elem), "{ %s . %s }", a, b);
+		nft_(rm, NULL);
+	}
+}
+
+static void policy_remove(const char *ifname, const char *ip)
+{
+	char elem[64], ipelem[32];
+	char *rm_member[] = { "nft", "delete", "element", "bridge", BR_TABLE, "members", elem, NULL };
+	char *rm_host[] = { "nft", "delete", "element", "inet", FW_TABLE, "hostok", ipelem, NULL };
+
+	snprintf(elem, sizeof(elem), "{ \"%s\" . %s }", ifname, ip);
+	snprintf(ipelem, sizeof(ipelem), "{ %s }", ip);
+	nft_(rm_member, NULL);
+	nft_(rm_host, NULL);
+	purge_peers(ip);
+}
+
+/* The rows have to exist before the cable is plugged in, or the container's first
+ * packets would be dropped as spoofed. */
+static int policy_add(struct meta *m, const char *ifname, const struct run_opts *o)
+{
+	char elem[64], ipelem[32];
+	char *add_member[] = { "nft", "add", "element", "bridge", BR_TABLE, "members", elem, NULL };
+	char *add_host[] = { "nft", "add", "element", "inet", FW_TABLE, "hostok", ipelem, NULL };
+
+	purge_peers(m->ip); /* rows left by an earlier owner of this address */
+	snprintf(elem, sizeof(elem), "{ \"%s\" . %s }", ifname, m->ip);
+	if (nft_(add_member, NULL) != 0)
+		goto fail;
+	if (o->allow_host) {
+		snprintf(ipelem, sizeof(ipelem), "{ %s }", m->ip);
+		if (nft_(add_host, NULL) != 0)
+			goto fail;
+	}
+	for (int i = 0; i < o->nlinks; i++) {
+		char pair[64];
+		char *add[] = { "nft", "add", "element", "bridge", BR_TABLE, "peers", pair, NULL };
+
+		snprintf(pair, sizeof(pair), "{ %s . %s, %s . %s }", m->ip, o->link_ip[i], o->link_ip[i], m->ip);
+		if (nft_(add, NULL) != 0)
+			goto fail;
+	}
+	return 0;
+fail:
+	snprintf(m->error, sizeof(m->error), "cannot set up the container's firewall rows: %.150s",
+		 tool_error[0] ? tool_error : "no message");
+	policy_remove(ifname, m->ip);
+	return -1;
 }
 
 /* ---- addresses ---- */
@@ -228,8 +386,10 @@ static void veth_names(const char *id, char host[16], char peer[16])
 	snprintf(peer, 16, "vc%.8s", id);
 }
 
-int net_attach(struct meta *m, pid_t init_pid, const struct portmap *ports, int nports)
+int net_attach(struct meta *m, pid_t init_pid, const struct run_opts *o)
 {
+	const struct portmap *ports = o->ports;
+	int nports = o->nports;
 	char host[16], peer[16], pidstr[16], err[sizeof(m->error)] = "", script[512];
 	int lock, added = 0;
 
@@ -244,6 +404,10 @@ int net_attach(struct meta *m, pid_t init_pid, const struct portmap *ports, int 
 	if (ensure_bridge(err, sizeof(err)) < 0) {
 		net_unlock(lock);
 		snprintf(m->error, sizeof(m->error), "%s", err);
+		return -1;
+	}
+	if (policy_add(m, host, o) < 0) {
+		net_unlock(lock);
 		return -1;
 	}
 	net_unlock(lock);
@@ -301,6 +465,7 @@ undo:
 
 		ip_(del, NULL);
 	}
+	policy_remove(host, m->ip);
 	for (int i = 0; i < added; i++) {
 		char elem[128];
 		char *rm[] = { "nft", "delete", "element", "ip", TABLE, "portmap", elem, NULL };
@@ -339,4 +504,6 @@ void net_detach(const struct meta *m)
 
 		ip_(del, NULL);
 	}
+	if (m->ip[0])
+		policy_remove(host, m->ip);
 }

@@ -31,6 +31,8 @@ If you give no command, the image's default command runs (set with `import --cmd
 | `--pids N` | Limit on processes and threads (default 512). Stops fork bombs. |
 | `--cpus N` | CPU limit: `0.5` is half a core, `2` is two cores. |
 | `--net MODE` | `bridge` (default), `host` (share the host's network) or `none` (loopback only). |
+| `--link NAME` | Let this container and the running container `NAME` talk to each other (both directions). Repeatable. Containers on the bridge cannot reach each other otherwise. `NAME` must already be running on the bridge network. |
+| `--allow-host` | Let this container open connections to services on the host (for example `10.88.0.1:5432`). Without it, only replies to connections the host started, ping and neighbour discovery get through. IPv4 only. |
 | `--read-only` | Make the root file system read-only. Volumes you mount stay as you asked. |
 | `--rm` | Delete the container when it exits. |
 | `--stop-timeout S` | Seconds to wait after SIGTERM before SIGKILL (default 10). |
@@ -43,7 +45,9 @@ is printed, and kept in `hullbox inspect`), `1` for a usage error.
 
 If bridge networking is the default but `ip`, `nft` or `nsenter` are missing, Hullbox
 warns and starts the container with no network. If you asked for it explicitly with
-`--net bridge` or `-p`, that is an error instead. The same rule applies to limits.
+`--net bridge`, `-p`, `--link` or `--allow-host`, that is an error instead. The same goes
+if the isolation rules (nftables `bridge` and `inet` tables) cannot be loaded: a container
+is never started on the bridge without them. The same rule applies to limits.
 
 ### `exec`
 

@@ -28,6 +28,7 @@
 #define MAX_LAYERS 32        /* overlay lower layers per image */
 #define MAX_PORTS 16
 #define MAX_VOLUMES 16
+#define MAX_LINKS 8
 #define MAX_ENV 64
 #define DEFAULT_PIDS 512
 #define DEFAULT_STOP_GRACE 10
@@ -168,7 +169,8 @@ struct portmap { int host, ctr; };
 
 int net_available(char *why, size_t whylen);
 /* Gives the container (identified by its init pid) an address on the bridge. */
-int net_attach(struct meta *m, pid_t init_pid, const struct portmap *ports, int nports);
+struct run_opts;
+int net_attach(struct meta *m, pid_t init_pid, const struct run_opts *o);
 void net_detach(const struct meta *m);
 int net_alloc_ip(const char *id, char out[16]);
 
@@ -198,6 +200,10 @@ struct run_opts {
 	struct limits lim;
 	struct portmap ports[MAX_PORTS];
 	int nports;
+	char *links[MAX_LINKS];               /* --link NAME: containers allowed to talk to this one */
+	char link_ip[MAX_LINKS][16];         /* their addresses, filled in by cmd_run */
+	int nlinks;
+	bool allow_host;                      /* --allow-host: may open connections to the host */
 	struct volume vols[MAX_VOLUMES];
 	int nvols;
 	char *env[MAX_ENV];

@@ -248,6 +248,19 @@ sees `0::/`, not the host's layout.
   `(container ip, container port)`; DNAT in `prerouting` for outside traffic and in
   `output` for the host's own `127.0.0.1` (which needs `route_localnet` on the bridge),
   and masquerade for outbound traffic. Removing a container deletes exactly its map entries.
+* **Isolation** (tables `bridge hullbox_br` and `inet hullbox_fw`, loaded with the bridge).
+  Frames between two containers are switched by the bridge and never reach the host's IP
+  stack, so only a bridge-family rule can see them. `forward` drops any frame from one
+  container port to another except the pairs in the `peers` set (`--link` adds both
+  directions); `prerouting` drops a frame whose IP or ARP sender address is not the one in
+  the `members` set for that port (a `ifname . ipv4_addr` row per container), so a
+  container cannot impersonate the gateway or another container (ARP poisoning of the
+  host). Traffic from a container to the host itself arrives on `hullbox0` and meets the
+  `input` chain of the inet table: replies to connections the host started (this is how
+  published ports and `localhost:PORT` work), a few ICMP and neighbour-discovery types,
+  and the addresses in `hostok` (`--allow-host`) pass; the rest is dropped. Rows are added
+  before the cable is plugged in and removed on detach; a pair is also purged when its
+  address is handed out again, so a new container never inherits a dead one's access.
 * **DNS**: `/etc/resolv.conf` copies the host's real servers from
   `/run/systemd/resolve/resolv.conf`. On Ubuntu `/etc/resolv.conf` points at a stub on
   `127.0.0.53`, an address that means something different inside a container's own
@@ -256,7 +269,7 @@ sees `0::/`, not the host's layout.
   through `$PATH`: this program runs as root and should not execute whatever an
   environment variable points at.
 * If a step fails (a port already published, say) everything done so far is undone: no
-  veth, no address, no map entry is left behind (tested).
+  veth, no address, no map entry and no firewall row is left behind (tested).
 
 ### Terminals (`tty.c`, `exec.c`)
 

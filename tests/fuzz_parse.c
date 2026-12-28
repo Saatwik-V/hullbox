@@ -314,7 +314,7 @@ static const char *const tokens[] = {
 	"/tmp:/data:rw", "/tmp:/data:zz", "tmp:/data", "/nonexistent:/x", ":", "-e", "--env",
 	"A=b", "A=", "=b", "A", "A=b\nC=d", "-n", "--name", "web", "bad name", "-w", "--workdir", "/",
 	"rel", "--hostname", "h1", "--seccomp", "on", "off", "--stop-timeout", "10", "3601",
-	"--log-max", "1m", "--", "-x", "--bogus", "image", "alpine", "/bin/sh", "-c", "echo hi", "",
+	"--log-max", "1m", "--link", "other", "--allow-host", "--", "-x", "--bogus", "image", "alpine", "/bin/sh", "-c", "echo hi", "",
 };
 #define NTOKENS (sizeof(tokens) / sizeof(*tokens))
 

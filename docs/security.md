@@ -51,10 +51,14 @@ Be clear about these before depending on Hullbox for anything that matters.
    tests. The importer and the option parser are covered by seeded fuzzers
    (`docs/testing.md`, section 8); that is not the same as an audit, and nobody else has
    audited it.
-4. **Containers on the bridge can reach each other and the host.** There is no
-   inter-container firewall; `hullbox0`'s address 10.88.0.1 is the host. A container can
-   connect to a service listening on the host's all-interfaces address. Use `--net none`
-   when a program does not need a network.
+4. **Network isolation is default-deny between containers and towards host services, but
+   open to the outside.** Containers on the bridge cannot reach each other (unless started
+   with `--link`) or open connections to the host (unless `--allow-host`), and cannot send
+   from an address that is not theirs. They can still reach every other machine your host
+   can reach, including your LAN and cloud metadata addresses, through NAT. Use `--net none`
+   when a program does not need a network. IPv6 is not routed; `--allow-host` covers IPv4
+   only. The rules sit in the host's nftables, so anything that flushes them, or a firewall
+   that accepts traffic before them, changes the picture.
 5. **`ip_forward` is turned on host-wide** while Hullbox networking is in use, and is not
    switched back. Treat the machine as a router for the `10.88.0.0/24` range.
 6. **Volumes are real host paths.** `-v /:/host` gives the container the host's root file
@@ -92,8 +96,9 @@ leave out the details until a maintainer replies.
 2. Replace shelling out to `tar` and `cp` with in-process code that uses `openat2`, so
    the importer needs no external programs and no trust in their behaviour.
 3. `--cap-add` / `--cap-drop`, and a per-container seccomp profile file.
-4. A per-container nftables policy to isolate containers from each other and from the
-   host's services.
+4. ~~A per-container nftables policy to isolate containers from each other and from the
+   host's services.~~ Done: see limit 4 above and `docs/design.md`. Not done: egress filtering
+   (for example blocking the LAN or metadata addresses).
 5. Disk quotas (project quotas or a size-limited tmpfs layer).
 6. A rootless mode through `newuidmap` and `slirp4netns`.
 7. ~~Fuzzing the importer and the option parser.~~ Done: seeded fuzzers run in CI (not
