@@ -23,6 +23,20 @@ p.add_argument("--gif-width", type=int, default=800)
 p.add_argument("--text", help="also write the final plain-text transcript here")
 a = p.parse_args()
 
+
+def inside_cwd(path):
+    """The files this tool reads and writes are the repository's own: refuse any other place."""
+    full = os.path.realpath(path)
+    root = os.path.realpath(os.getcwd())
+    if full != root and not full.startswith(root + os.sep):
+        sys.exit("refusing a path outside the current directory: %s" % path)
+    return full
+
+
+a.cast, a.mp4, a.gif = inside_cwd(a.cast), inside_cwd(a.mp4), inside_cwd(a.gif)
+if a.text:
+    a.text = inside_cwd(a.text)
+
 lines = open(a.cast).read().splitlines()
 head = json.loads(lines[0])
 events = [json.loads(l) for l in lines[1:]]

@@ -18,13 +18,28 @@ p.add_argument("--rows", type=int, default=28)
 p.add_argument("--key-delay", type=float, default=0.03)
 a = p.parse_args()
 
+
+def inside_cwd(path):
+    """The files this tool reads and writes are the repository's own: refuse any other place."""
+    full = os.path.realpath(path)
+    root = os.path.realpath(os.getcwd())
+    if full != root and not full.startswith(root + os.sep):
+        sys.exit("refusing a path outside the current directory: %s" % path)
+    return full
+
+
+a.out = inside_cwd(a.out)
+a.session = inside_cwd(a.session)
+a.workdir = inside_cwd(a.workdir)
+a.hullbox = inside_cwd(a.hullbox)
+
 prompt = "\x1b[1;32mrunner\x1b[0m:\x1b[1;34mhullbox\x1b[0m# "
 bindir = os.path.abspath(os.path.join(a.workdir, ".demo-bin"))
 os.makedirs(bindir, exist_ok=True)
 wrapper = os.path.join(bindir, "hullbox")
 with open(wrapper, "w") as f:
     f.write('#!/bin/sh\nexec "%s" "$@"\n' % os.path.abspath(a.hullbox))
-os.chmod(wrapper, 0o755)
+os.chmod(wrapper, 0o700)
 
 steps = []
 for line in open(a.session):
