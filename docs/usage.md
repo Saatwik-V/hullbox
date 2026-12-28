@@ -36,6 +36,7 @@ If you give no command, the image's default command runs (set with `import --cmd
 | `--read-only` | Make the root file system read-only. Volumes you mount stay as you asked. |
 | `--rm` | Delete the container when it exits. |
 | `--stop-timeout S` | Seconds to wait after SIGTERM before SIGKILL (default 10). |
+| `--apparmor auto\|on\|off` | The AppArmor profile applied to the program. `auto` (default) uses it when the kernel has AppArmor and says nothing when it does not; `on` is an error when it cannot be applied; `off` runs unconfined. `hullbox exec` joins the container's profile. |
 | `--seccomp on\|off` | The system-call filter. `off` exists for debugging and for tests that prove the filter is what blocks something. Leave it on. |
 | `--no-limits` | Skip cgroups entirely, for hosts without cgroup v2. (Without this flag, a host that lacks cgroup v2 still runs the container, with a warning, unless you asked for `--memory`, `--pids` or `--cpus`, in which case it is an error.) |
 | `--log-max SIZE` | Stop saving output after this much (default 64m), with a note in the log. |

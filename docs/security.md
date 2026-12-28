@@ -27,6 +27,7 @@ sandbox (gVisor, Firecracker, a VM).
 | **Capabilities** (Docker's default 14, bounding set dropped) | No `CAP_SYS_ADMIN` (mount, namespaces), `CAP_NET_ADMIN` (firewall, interfaces), `CAP_SYS_MODULE` (kernel modules), `CAP_SYS_PTRACE`, and no way to regain them through a setuid binary. |
 | **`no_new_privs`** | `execve` can never grant more privilege than the caller had (setuid, file capabilities). Also required for the filter. |
 | **seccomp allow-list** | Everything the kernel exposes that a normal program does not need: mounting, namespaces, loading kernel code, `bpf`, `io_uring`, `perf_event_open`, `userfaultfd`, key management, changing the clock, `reboot`, `kexec`. Each of these has been the root of real container escapes; each is blocked, and tests prove the filter (not just the dropped capabilities) is what blocks `io_uring_setup`, `keyctl` and a nested `unshare`. |
+| **AppArmor profile** (when the kernel has AppArmor, e.g. Ubuntu) | A second wall, applied to the program at `exec`: no `mount`/`umount`/`pivot_root`, no writes to `/proc/sys`, `/sys`, `sysrq-trigger`, `kcore`, `kmem`, `kmsg`, no access to `/sys/kernel/security` or `/sys/kernel/debug`, and no signalling or tracing outside the container's own program. Tested on a real Ubuntu 6.8 kernel (see `docs/testing.md`). |
 | **Masked paths** | `/proc/kcore` (kernel memory), `/proc/keys`, `/proc/sysrq-trigger` (can reboot the host), `/proc/timer_list`, `/proc/sched_debug`, `/sys/firmware`, and read-only `/proc/sys`, `/proc/irq`, `/proc/bus`. |
 | **cgroup v2** | One container using all memory, all process slots or all CPU (a fork bomb is stopped at `--pids`, an allocation loop is OOM-killed). |
 | **Hostile-image defences** | An image whose `/etc` is a symlink to a host directory cannot make Hullbox write into the host: image paths are resolved inside the image root with `openat2(RESOLVE_IN_ROOT)`. A tarball with `..`, absolute paths, link-then-write, or ids that do not fit the user namespace is rejected on import. |
@@ -42,9 +43,14 @@ Be clear about these before depending on Hullbox for anything that matters.
    of every layer at once. The allow-list narrows the exposed surface (297 of the 373 system
    calls on x86-64, plus `clone`, `ioctl` and `personality` under argument checks) but
    cannot make it zero. This is the fundamental limit of container isolation.
-2. **No AppArmor or SELinux profile.** Docker confines containers with a mandatory-access
-   profile as a second wall behind seccomp. Hullbox has none. Adding one is the most
-   valuable hardening step (see the roadmap).
+2. **The AppArmor profile is small and only applies where AppArmor is on.** On a kernel
+   without AppArmor (`hullbox doctor` says so) nothing is applied, and `--apparmor on`
+   turns that into an error. There is no SELinux support. The profile is the shape of
+   Docker's default one, not a copy of it, and it allows networking in full: network
+   rules (for example denying raw packet sockets) were tried and **did not take effect on
+   the Ubuntu 6.8.0-163 kernel I tested**, so they are not part of the profile and not
+   claimed. The container's own init (a tiny PID 1 shim) runs unconfined; only the program
+   is confined.
 3. **Hullbox itself runs as root.** A bug in Hullbox (the monitor, the importer) is a
    bug in a root process. The code is small, uses bounded buffers and `openat2` for
    anything touching untrusted paths, and its parsing code runs under sanitizers in the
@@ -92,7 +98,8 @@ leave out the details until a maintainer replies.
 
 ## Roadmap, in order of value
 
-1. An AppArmor profile applied at `exec`.
+1. ~~An AppArmor profile applied at `exec`.~~ Done, with the limits in limit 2 above.
+   Not done: network rules, which need a kernel where they are enforced.
 2. Replace shelling out to `tar` and `cp` with in-process code that uses `openat2`, so
    the importer needs no external programs and no trust in their behaviour.
 3. `--cap-add` / `--cap-drop`, and a per-container seccomp profile file.

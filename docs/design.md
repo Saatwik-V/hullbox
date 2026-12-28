@@ -128,7 +128,9 @@ Last, just before `exec`: capabilities are reduced to Docker's default 14 and th
 get more; `PR_SET_NO_NEW_PRIVS` is set (required for an unprivileged seccomp filter,
 and it stops setuid escalation); the seccomp filter is loaded.
 
-The filter is described in *The seccomp filter* below.
+The filter is described in *The seccomp filter* below. Where the kernel has AppArmor,
+the program is also put under a profile (*AppArmor* below) by writing `exec <profile>` to
+`/proc/self/attr/apparmor/exec` just before the final `exec`; it takes effect on that exec.
 
 ### 7. Init and the program (`container.c`)
 
@@ -218,6 +220,22 @@ SETFCAP, SETPCAP, NET_BIND_SERVICE, SYS_CHROOT, KILL, AUDIT_WRITE`: the set Dock
 `CAP_SYS_ADMIN`, `NET_ADMIN`, `SYS_MODULE`, `SYS_PTRACE` and the rest are removed from the
 bounding set. These are capabilities *inside the user namespace*; they act only on the
 container's own resources.
+
+### AppArmor (`apparmor.c`, `src/apparmor-profile.txt`)
+
+The profile text is embedded at build time (`tools/gen-profile.sh`). Its name is
+`hullbox-` plus a hash of the text, so a changed profile loads under a new name and never
+mixes with an older one. `hullbox run` checks `/sys/module/apparmor/parameters/enabled`,
+writes the profile under the state directory, loads it with `apparmor_parser -r` (under a
+lock, so two starts do not race) and confirms in `/sys/kernel/security/apparmor/profiles`
+that it is in enforce mode. Only then does it start the container. In `auto` mode, a
+kernel without AppArmor is silent and a failed load is a warning; in `on` mode both are
+errors (exit 125). The init shim stays unconfined on purpose: it must be able to signal
+the program, and it runs no user code.
+
+What it adds is checked, not assumed: the VM suite boots Ubuntu's own 6.8 kernel with
+AppArmor on and asserts the label, that `exec` joins it, and a denied signal that is
+allowed with `--apparmor off`.
 
 ### cgroup v2 (`cgroup.c`)
 
