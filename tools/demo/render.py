@@ -74,11 +74,12 @@ stream = pyte.Stream(screen)
 
 title = head.get("title", "Hullbox")
 meta = head.get("hullbox", {})
-sub = "kernel %s" % meta.get("kernel", "")
+parts = []
 if meta.get("run"):
-    sub += "  |  GitHub Actions run %s" % meta["run"]
+    parts.append("run %s" % meta["run"])
 if meta.get("commit"):
-    sub += "  |  commit %s" % meta["commit"][:7]
+    parts.append("commit %s" % meta["commit"][:7])
+sub = "  |  ".join(parts)
 tfont = ImageFont.truetype(fontpath, 14)
 
 def draw():
@@ -87,7 +88,7 @@ def draw():
     d.rectangle([0, 0, W, bar], fill=(33, 36, 43))
     for i, c in enumerate(((255, 96, 92), (255, 189, 68), (0, 202, 78))):
         d.ellipse([pad + i * 22, 12, pad + i * 22 + 13, 25], fill=c)
-    d.text((pad + 78, 10), title if len(title) < 70 else title[:70], font=tfont, fill=(190, 195, 205))
+    d.text((pad + 78, 10), title if len(title) < 90 else title[:90], font=tfont, fill=(190, 195, 205))
     d.text((W - pad - tfont.getlength(sub), 10), sub, font=tfont, fill=(120, 126, 138))
     for y in range(rows):
         line = screen.buffer[y]

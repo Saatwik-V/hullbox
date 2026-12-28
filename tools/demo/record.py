@@ -111,7 +111,7 @@ pump(0.5)
 kernel = os.uname().release
 header = {"version": 2, "width": a.cols, "height": a.rows, "timestamp": int(t0),
           "env": {"TERM": "xterm-256color"},
-          "title": "Hullbox on %s, kernel %s" % (os.environ.get("GITHUB_RUNNER_LABEL", "this machine"), kernel),
+          "title": "Hullbox on %s (kernel %s)" % (os.environ.get("GITHUB_RUNNER_LABEL", "this machine"), kernel),
           "hullbox": {"kernel": kernel, "run": os.environ.get("GITHUB_RUN_ID", ""),
                       "commit": os.environ.get("GITHUB_SHA", "")}}
 with open(a.out, "w") as f:

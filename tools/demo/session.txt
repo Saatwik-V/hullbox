@@ -4,7 +4,7 @@
 #! Hullbox: a Linux container runtime in C, run for real on this CI machine
 echo "$(. /etc/os-release; echo $PRETTY_NAME), kernel $(uname -r)"
 hullbox doctor
-hullbox import busybox.tar busybox
+hullbox images
 #! root inside the container is an unprivileged user on the host
 hullbox run --rm busybox sh -c 'id; hostname; ps'
 hullbox run -d --name web -p 8080:80 --memory 64m --pids 100 busybox sh -c 'echo hello from hullbox > /index.html; exec httpd -f -p 80 -h /'
@@ -18,5 +18,5 @@ hullbox run --rm --link web busybox ping -c1 -W1 $IP
 #! limits and filters are enforced by the kernel
 hullbox run --rm busybox mount -t tmpfs none /mnt
 hullbox run --name hog --memory 32m probe /bin/probe memhog 200
-hullbox ps -a | cut -c1-96
+hullbox ps -a | cut -c1-110
 hullbox stop web && hullbox rm web hog
