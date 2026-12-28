@@ -24,6 +24,12 @@ https://github.com/user-attachments/assets/f486c296-680b-46f4-a8fe-c42e36d993a9
 
 <sub>About 110 seconds: the problem, the approach, how it fits together, then proof from the test runs. That video was recorded earlier: the figures in it are from the earlier test runs (158 integration checks on a GitHub Actions runner, 28 in an Ubuntu VM). The current counts are in the table below.</sub>
 
+## Watch it run for real
+
+https://github.com/user-attachments/assets/1bbee043-f5de-4fc1-af7f-2fffc8710be3
+
+<sub>About 50 seconds, recorded by CI on a GitHub Actions Ubuntu 24.04 runner: the commands in [tools/demo/session.txt](tools/demo/session.txt) run for real as root, and the output is rendered to video and to an [animated image](https://raw.githubusercontent.com/Saatwik-V/hullbox/demo-media/hullbox-demo.gif). It shows root inside a container mapped to host uid 100000, a published port, containers that cannot reach each other until linked, a blocked `mount`, and an out-of-memory kill. Every push to `main` records a fresh one onto the [demo-media branch](https://github.com/Saatwik-V/hullbox/tree/demo-media), together with a note of the CI run that made it. Hullbox is a command-line tool, so this recording is its demo; there is no browser version to host.</sub>
+
 ## What it does
 
 | Area | What Hullbox does |
