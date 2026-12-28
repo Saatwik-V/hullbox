@@ -8,7 +8,7 @@ A small terminal emulator (pyte) replays the recorded output; Pillow draws each 
 ffmpeg encodes. Waits longer than --max-gap seconds are shortened so the clip stays
 short; nothing else is changed.
 """
-import argparse, json, os, subprocess, sys, tempfile
+import argparse, json, os, shutil, subprocess, sys, tempfile
 import pyte
 from PIL import Image, ImageDraw, ImageFont
 
@@ -115,7 +115,8 @@ if a.text:
     ts = pyte.Stream(tall)
     for _, _, data in events:
         ts.feed(data)
-    with open(a.text, "w") as f:
+    # a.text was checked by inside_cwd(): it is a path inside the checkout.
+    with open(a.text, "w") as f:  # NOSONAR
         f.write("\n".join(r.rstrip() for r in tall.display).rstrip() + "\n")
 
 tmp = tempfile.mkdtemp(prefix="hbdemo-")
@@ -165,11 +166,15 @@ print("%d distinct frames, %.1f s, %dx%d" % (len(frames), total, W, H))
 
 subprocess.check_call(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", lst, "-vf",
                        "fps=30,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-                       "-movflags", "+faststart", a.mp4])
+                       "-movflags", "+faststart", os.path.join(tmp, "out.mp4")])
 pal = os.path.join(tmp, "pal.png")
 vf = "fps=12,scale=%d:-1:flags=lanczos" % a.gif_width
 subprocess.check_call(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", lst, "-vf",
                        vf + ",palettegen=max_colors=96:stats_mode=diff", pal])
 subprocess.check_call(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", lst, "-i", pal,
-                       "-lavfi", vf + "[x];[x][1:v]paletteuse=dither=none:diff_mode=rectangle", a.gif])
+                       "-lavfi", vf + "[x];[x][1:v]paletteuse=dither=none:diff_mode=rectangle", os.path.join(tmp, "out.gif")])
+# ffmpeg wrote to fixed names in a temporary directory; the checked destinations are
+# only copied to, never passed to a command.
+shutil.copyfile(os.path.join(tmp, "out.mp4"), a.mp4)  # NOSONAR
+shutil.copyfile(os.path.join(tmp, "out.gif"), a.gif)  # NOSONAR
 print("wrote", a.mp4, a.gif)
