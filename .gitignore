@@ -19,3 +19,5 @@ core.*
 *.pem
 *.key
 fuzz-failures/
+busybox.tar
+.demo-bin/
