@@ -1,10 +1,10 @@
 runner:hullbox# # Hullbox: a Linux container runtime in C, run for real on this CI machine
 runner:hullbox# echo "$(. /etc/os-release; echo $PRETTY_NAME), kernel $(uname -r)"
-Ubuntu 24.04.5 LTS, kernel 7.0.0-1018-aws
+Ubuntu 24.04.5 LTS, kernel 7.0.0-1020-azure
 runner:hullbox# hullbox doctor
 hullbox doctor
 
-  [ok] kernel                             7.0.0-1018-aws on x86_64
+  [ok] kernel                             7.0.0-1020-azure on x86_64
   [ok] running as root
   [ok] cgroup v2 (cpu, memory, pids)      resource limits available
   [ok] user namespaces
@@ -25,22 +25,22 @@ probe                    1       3.0M      /bin/sh
 runner:hullbox# # root inside the container is an unprivileged user on the host
 runner:hullbox# hullbox run --rm busybox sh -c 'id; hostname; ps'
 uid=0(root) gid=0(root)
-465708320429
+e5f72079600a
 PID   USER     COMMAND
-    1 root     hullbox-init 465708320429
+    1 root     hullbox-init e5f72079600a
     2 root     {ps} sh -c id; hostname; ps
 runner:hullbox# hullbox run -d --name web -p 8080:80 --memory 64m --pids 100 busybox sh -c 'echo hello from hu
 llbox > /index.html; exec httpd -f -p 80 -h /'
-b2d6914546d3
+e6eaf8b1c125
 runner:hullbox# curl -s http://127.0.0.1:8080/
 hello from hullbox
 runner:hullbox# hullbox inspect web | grep -E 'init pid|apparmor|limits|ports'
-init pid     5544 (host view; uid 100000 on the host, 0 inside)
+init pid     5302 (host view; uid 100000 on the host, 0 inside)
 apparmor     hullbox-51c6eaf1
 ports        8080:80 (host:container)
 runner:hullbox# ps -o uid,pid,args -C httpd
   UID     PID COMMAND
-100000   5577 httpd -f -p 80 -h /
+100000   5334 httpd -f -p 80 -h /
 runner:hullbox# # containers cannot reach each other unless you link them
 runner:hullbox# IP=$(hullbox inspect web | awk '/^ip /{print $2}'); echo web is at $IP
 web is at 10.88.0.2
@@ -51,19 +51,19 @@ PING 10.88.0.2 (10.88.0.2): 56 data bytes
 1 packets transmitted, 0 packets received, 100% packet loss
 runner:hullbox# hullbox run --rm --link web busybox ping -c1 -W1 $IP
 PING 10.88.0.2 (10.88.0.2): 56 data bytes
-64 bytes from 10.88.0.2: seq=0 ttl=64 time=0.070 ms
+64 bytes from 10.88.0.2: seq=0 ttl=64 time=0.068 ms
 
 --- 10.88.0.2 ping statistics ---
 1 packets transmitted, 1 packets received, 0% packet loss
-round-trip min/avg/max = 0.070/0.070/0.070 ms
+round-trip min/avg/max = 0.068/0.068/0.068 ms
 runner:hullbox# # limits and filters are enforced by the kernel
 runner:hullbox# hullbox run --rm busybox mount -t tmpfs none /mnt
 mount: permission denied (are you root?)
 runner:hullbox# hullbox run --name hog --memory 32m probe /bin/probe memhog 200
 runner:hullbox# hullbox ps -a | cut -c1-110
 ID            NAME             IMAGE          STATUS                   IP          MEMORY             COMMAND
-b2d6914546d3  web              busybox        running                  10.88.0.2   280.0K / 64.0M     sh -c ec
-31cd481becbc  hog              probe          exited (137, out of memory) 10.88.0.3   -                  /bin/
+e6eaf8b1c125  web              busybox        running                  10.88.0.2   288.0K / 64.0M     sh -c ec
+d2822f4186ba  hog              probe          exited (137, out of memory) 10.88.0.3   -                  /bin/
 runner:hullbox# hullbox stop web && hullbox rm web hog
 web
 web
