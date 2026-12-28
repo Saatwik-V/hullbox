@@ -70,7 +70,6 @@ jobs:
   demo-recording:
     name: record the terminal demo (a real run on the runner)
     runs-on: ubuntu-24.04
-    needs: build-and-test
     permissions:
       contents: write
     steps:
@@ -118,17 +117,9 @@ jobs:
         # elsewhere never write to the repository. The README links to this branch.
         if: github.event_name == 'push' || startsWith(github.head_ref, 'demo-')
         run: |
-          mkdir ../demo-media
-          cp hullbox-demo.mp4 hullbox-demo.gif hullbox-demo.cast hullbox-demo.txt ../demo-media/
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if git fetch origin demo-media; then
-            git switch -C demo-media FETCH_HEAD
-          else
-            git switch --orphan demo-media
+          if ! out=$(bash tools/demo/publish.sh 2>&1); then
+            out=${out//$'\n'/%0A}
+            echo "::error title=publish failed::$out"
+            exit 1
           fi
-          cp ../demo-media/* .
-          printf 'Recorded by CI: https://github.com/%s/actions/runs/%s (commit %s)\n' "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_SHA" > RUN.txt
-          git add hullbox-demo.mp4 hullbox-demo.gif hullbox-demo.cast hullbox-demo.txt RUN.txt
-          git commit -m "Terminal demo recorded by CI run $GITHUB_RUN_ID"
-          git push origin demo-media
+          echo "::notice title=demo recording::published to the demo-media branch"
