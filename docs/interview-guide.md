@@ -10,9 +10,10 @@ say it in your own words and survive the follow-up question.
 > starts a program in its own namespaces, with a user-namespace mapping so root inside is
 > an unprivileged user on the host, an overlay file system, a seccomp allow-list, cgroup v2
 > limits, and its own bridge network with port forwarding. There's no daemon. I tested it
-> properly: 97 unit tests under sanitizers, 158 end-to-end checks on a GitHub runner, and a
-> 28-check suite inside an Ubuntu 24.04 VM (x86-64, and arm64 under emulation) for the
-> limits that need a real cgroup v2 kernel.
+> properly: 109 unit tests under sanitizers, 184 end-to-end checks on a GitHub runner,
+> seeded fuzzers for the parsers and the importer, and a 37-check suite inside an Ubuntu
+> 24.04 VM (x86-64; the earlier 28 also ran on arm64 under emulation) for the limits that
+> need a real cgroup v2 kernel.
 
 ## The 2-minute version
 
@@ -177,9 +178,11 @@ path, so it can't change between check and use (a TOCTOU defence). I have tests 
 hostile images.
 
 **What can escape this?**
-A kernel bug in a call I allow, a file system or network-stack bug. There's no
-AppArmor/SELinux profile, no inter-container firewall, and it runs as root. That's
-documented in `docs/security.md`. I'd put AppArmor first on the roadmap.
+A kernel bug in a call I allow, a file system or network-stack bug. It runs as root, the
+AppArmor profile is small (files, capabilities, mount, signals; I tried network rules and
+they were not enforced on the kernel I tested, so I don't claim them), there's no SELinux,
+and containers can still reach the LAN and the internet through NAT. That's documented in
+`docs/security.md`.
 
 **Would you run untrusted customers' code in this?**
 No. For that I'd want a hardware boundary (Firecracker, gVisor). This is for programs
@@ -232,8 +235,8 @@ per-name cache, and also made tool errors surface the tool's own message instead
 
 ## Honest limits (say them first; it builds trust)
 
-* Needs root; containers share the host kernel; no AppArmor/SELinux; no inter-container
-  firewall; plain tar images without signatures; no disk quotas.
+* Needs root; containers share the host kernel; a small AppArmor profile and no SELinux;
+  no egress filtering; plain tar images without signatures; no disk quotas.
 * The *whole* integration suite has run on x86-64 only (a GitHub runner on the 7.0 Azure
   kernel, and my sandbox); on arm64 only the 28-check VM suite (emulated) has run so far.
   Nothing has run on bare metal.
@@ -241,11 +244,15 @@ per-name cache, and also made tool errors surface the tool's own message instead
 
 ## What I'd do next
 
-1. An AppArmor profile at `exec`: the most valuable hardening.
-2. In-process tar extraction with `openat2` instead of shelling out to `tar` as root.
-3. A per-container nftables policy so containers can't reach each other or host services.
+Done since the first version: an AppArmor profile at `exec`, a per-container nftables
+policy (containers cannot reach each other or host services unless `--link` or
+`--allow-host`), and seeded fuzzers for the parsers and the importer.
+
+1. In-process tar extraction with `openat2` instead of shelling out to `tar` as root.
+2. `--cap-add` / `--cap-drop` and a per-container seccomp profile file.
+3. Disk quotas.
 4. Rootless mode (`newuidmap`, `slirp4netns`).
-5. Fuzz the importer.
+5. A coverage-guided fuzzer, and AppArmor network rules on a kernel that enforces them.
 
 ## Resume bullets (pick what's true for what you did)
 
@@ -255,7 +262,7 @@ per-name cache, and also made tool errors surface the tool's own message instead
 * Designed tests that prove isolation rather than assume it: differential seccomp tests,
   hostile-image and tarball tests, crash-cleanup tests, and a QEMU harness that boots
   Ubuntu 24.04's kernel (x86-64, and arm64 under emulation) to verify resource limits
-  (158 integration checks on CI, 28 in the VM, 97 sanitizer-checked unit tests).
+  (184 integration checks on CI, 37 in the VM, 109 sanitizer-checked unit tests, seeded fuzzers).
 * Found and fixed kernel-interaction bugs (credential changes clearing the parent-death
   signal, missing syscall in the allow-list, hard-link ownership shift) by running real
   distribution root file systems.

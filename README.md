@@ -22,7 +22,13 @@ can tell, and cannot mount anything, load anything or reach the host.
 
 https://github.com/user-attachments/assets/f486c296-680b-46f4-a8fe-c42e36d993a9
 
-<sub>About 110 seconds: the problem, the approach, how it fits together, then proof from the test runs. The 158 integration checks ran on a GitHub Actions Ubuntu 24.04 runner; the 28-check suite ran inside an Ubuntu VM.</sub>
+<sub>About 110 seconds: the problem, the approach, how it fits together, then proof from the test runs. That video was recorded earlier: the figures in it are from the earlier test runs (158 integration checks on a GitHub Actions runner, 28 in an Ubuntu VM). The current counts are in the table below.</sub>
+
+## Watch it run for real
+
+https://github.com/user-attachments/assets/1bbee043-f5de-4fc1-af7f-2fffc8710be3
+
+<sub>About 50 seconds, recorded by CI on a GitHub Actions Ubuntu 24.04 runner: the commands in [tools/demo/session.txt](tools/demo/session.txt) run for real as root, and the output is rendered to video and to an [animated image](https://raw.githubusercontent.com/Saatwik-V/hullbox/demo-media/hullbox-demo.gif). It shows root inside a container mapped to host uid 100000, a published port, containers that cannot reach each other until linked, a blocked `mount`, and an out-of-memory kill. Every push to `main` records a fresh one onto the [demo-media branch](https://github.com/Saatwik-V/hullbox/tree/demo-media), together with a note of the CI run that made it. Hullbox is a command-line tool, so this recording is its demo; there is no browser version to host.</sub>
 
 ## What it does
 
@@ -89,9 +95,10 @@ More in [docs/usage.md](docs/usage.md).
 
 | Suite | What it covers | How to run |
 | --- | --- | --- |
-| Unit tests (97 checks, AddressSanitizer + UBSan) | Parsing of sizes, CPUs, ports; name and id validation (path traversal); atomic file writes; `rm_rf` not following symlinks; metadata round trip and injection; process start-time identity. | `make unit` |
-| Integration (158 checks) | Every command, user-namespace mapping from the host's side, signals and stop timing, overlay isolation and whiteouts, commit, `--read-only`, seccomp *with the filter switched off as a control*, capabilities, masked paths, hostile images and tarballs, monitor crashes, log cap, parallel starts, a real pty, bridge networking, published ports, NAT. | `make test` |
-| VM tests on a real Ubuntu 24.04 kernel (28 checks) | cgroup v2 limits (memory, pids, cpu), OOM reporting, cgroup cleanup, killed-monitor cleanup. Run on x86-64 and on **arm64** (both Ubuntu 6.8 kernels, under QEMU). The whole integration suite also passes on the x86-64 Ubuntu 6.8 kernel. | `tests/vm/run.sh` |
+| Unit tests (109 checks, AddressSanitizer + UBSan) | Parsing of sizes, CPUs, ports; name and id validation (path traversal); atomic file writes; `rm_rf` not following symlinks or recursing past a depth cap; metadata round trip and injection; process start-time identity. | `make unit` |
+| Integration (184 checks on the CI runner) | Every command, user-namespace mapping from the host's side, signals and stop timing, overlay isolation and whiteouts, commit, `--read-only`, seccomp *with the filter switched off as a control*, capabilities, masked paths, hostile images and tarballs, monitor crashes, log cap, parallel starts, a real pty, bridge networking, published ports, NAT, containers isolated from each other and from host services, `--link`, spoofed source addresses, the AppArmor profile. | `make test` |
+| VM tests on a real Ubuntu 24.04 kernel (37 checks) | cgroup v2 limits (memory, pids, cpu), OOM reporting, cgroup cleanup, killed-monitor cleanup, and the AppArmor profile (label, exec joining, a denied signal). Run on x86-64 (37 checks) and, with the earlier 28, on **arm64** (Ubuntu 6.8 kernels, under QEMU). The whole integration suite also passes on the x86-64 Ubuntu 6.8 kernel. | `tests/vm/run.sh` |
+| Fuzzing (seeded, sanitizers on) | The size, CPU, port and name parsers against a reference written from the documented grammar, the metadata and image files, the `run` option parser in forked children, and hostile or damaged archives fed to `import`. Found two real bugs (see [docs/testing.md](docs/testing.md)). | `make fuzz` |
 
 How the tests were run, what each one proves, and how to run them on your own VM is in
 [docs/testing.md](docs/testing.md).

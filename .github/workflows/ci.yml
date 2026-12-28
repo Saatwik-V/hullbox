@@ -21,7 +21,9 @@ jobs:
         run: make CFLAGS="-O2 -g -Werror"
 
       - name: Unit tests (AddressSanitizer + UBSan)
-        run: make unit
+        run: |
+          make unit | tee unit.log
+          echo "::notice title=unit tests::$(tail -n 1 unit.log)"
 
       - name: Fuzz the parsers and the option parser (seeded, sanitizers on)
         run: |
@@ -50,7 +52,10 @@ jobs:
         # namespaces, so the whole suite applies; a section that cannot run says SKIP.
         run: |
           make build/probe
-          sudo tests/integration.sh
+          set -o pipefail
+          sudo tests/integration.sh | tee integration.log
+          echo "::notice title=integration tests::$(tail -n 1 integration.log)"
+          echo "::notice title=skipped sections::$(grep -c 'SKIP' integration.log) skipped: $(grep 'SKIP' integration.log | tr -s '\t ' ' ' | head -5 | tr '\n' ';')"
 
   cross-compile:
     name: compiles for arm64
@@ -61,3 +66,61 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross
       - name: Build for aarch64 (warnings are errors)
         run: make CC=aarch64-linux-gnu-gcc CFLAGS="-O2 -g -Werror" build/hullbox build/probe
+
+  demo-recording:
+    name: record the terminal demo (a real run on the runner)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential iproute2 nftables busybox-static curl python3 python3-pip procps ffmpeg fonts-dejavu-core
+          sudo pip install --break-system-packages pyte pillow
+
+      - name: Build and import the demo images
+        run: |
+          make CFLAGS="-O2 -g -Werror" build/hullbox build/probe
+          tools/mkimage-busybox.sh busybox.tar
+          tools/mkimage-probe.sh probe.tar
+          sudo ./build/hullbox import busybox.tar busybox
+          sudo ./build/hullbox import probe.tar probe
+
+      - name: Record the scripted session
+        # The commands in tools/demo/session.txt run for real, as root, in a terminal.
+        run: |
+          sudo env "GITHUB_RUN_ID=$GITHUB_RUN_ID" "GITHUB_SHA=$GITHUB_SHA" \
+            "GITHUB_RUNNER_LABEL=a GitHub Actions ubuntu-24.04 runner" \
+            python3 tools/demo/record.py hullbox-demo.cast
+          sudo chown "$(id -u):$(id -g)" hullbox-demo.cast
+
+      - name: Render the video and the animated image
+        run: |
+          python3 tools/demo/render.py hullbox-demo.cast hullbox-demo.mp4 hullbox-demo.gif --text hullbox-demo.txt
+          cat hullbox-demo.txt
+          ls -la hullbox-demo.*
+
+      - name: Keep the recording as a build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: hullbox-demo
+          path: |
+            hullbox-demo.mp4
+            hullbox-demo.gif
+            hullbox-demo.cast
+            hullbox-demo.txt
+
+      - name: Publish the recording to the demo-media branch
+        # Only for pushes to main and for branches named demo-*, so pull requests from
+        # elsewhere never write to the repository. The README links to this branch.
+        if: github.event_name == 'push' || startsWith(github.head_ref, 'demo-')
+        run: |
+          if ! out=$(bash tools/demo/publish.sh 2>&1); then
+            out=${out//$'\n'/%0A}
+            echo "::error title=publish failed::$out"
+            exit 1
+          fi
+          echo "::notice title=demo recording::published to the demo-media branch"
