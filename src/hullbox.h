@@ -15,6 +15,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <time.h>
 
@@ -53,7 +54,14 @@ int mkdir_p(const char *path, mode_t mode);
 int write_file(const char *path, const char *data);
 int write_file_atomic(const char *path, const char *data, mode_t mode);
 char *read_file(const char *path);            /* malloc'd; NULL on error */
-int rm_rf(const char *path);                  /* never follows symlinks */
+int rm_rf(const char *path);                  /* never follows symlinks, any depth */
+/* Visits every entry of a tree (the top first, as "."), by directory descriptor so the
+ * depth is limited by max_depth, not by PATH_MAX. fn gets the open parent directory and
+ * the entry's name; a non-zero return stops the walk and is returned. Returns -1 with
+ * errno ELOOP if the tree is deeper than max_depth. Never follows symlinks. */
+typedef int (*walk_fn)(int dirfd, const char *name, const struct stat *sb, void *ctx);
+int walk_tree(const char *top, walk_fn fn, void *ctx, int max_depth);
+void walk_describe(int dfd, const char *name, char *out, size_t n);
 int copy_tree(const char *from, const char *to);
 bool path_exists(const char *path);
 

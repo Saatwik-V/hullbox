@@ -19,7 +19,6 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <ftw.h>
 #include <getopt.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -144,27 +143,36 @@ static bool seen_before(const struct stat *sb)
 	return false;
 }
 
-static int shift_cb(const char *path, const struct stat *sb, int type, struct FTW *f)
+/* A real root file system is a few dozen levels deep. Anything much deeper is not one,
+ * and refusing it keeps the walk (one open descriptor per level) well inside the
+ * descriptor limit. */
+#define MAX_TREE_DEPTH 256
+
+static int shift_cb(int dfd, const char *name, const struct stat *sb, void *ctx)
 {
-	(void)f;
-	(void)type;
+	char where[PATH_MAX + 300];
+
+	(void)ctx;
 	if (!S_ISDIR(sb->st_mode) && sb->st_nlink > 1 && seen_before(sb))
 		return 0; /* another name for a file already shifted */
 	if (sb->st_uid >= USERNS_COUNT || sb->st_gid >= USERNS_COUNT) {
+		walk_describe(dfd, name, where, sizeof(where));
 		fprintf(stderr, "hullbox: %s is owned by %u:%u, which has no counterpart in the "
 				"container's id range 0-%u\n",
-			path, sb->st_uid, sb->st_gid, USERNS_COUNT - 1);
+			where, sb->st_uid, sb->st_gid, USERNS_COUNT - 1);
 		shift_failed = true;
 		return 1;
 	}
-	if (lchown(path, sb->st_uid + USERNS_BASE, sb->st_gid + USERNS_BASE) < 0) {
-		fprintf(stderr, "hullbox: chown %s: %s\n", path, strerror(errno));
+	if (fchownat(dfd, name, sb->st_uid + USERNS_BASE, sb->st_gid + USERNS_BASE,
+		     AT_SYMLINK_NOFOLLOW) < 0) {
+		walk_describe(dfd, name, where, sizeof(where));
+		fprintf(stderr, "hullbox: chown %s: %s\n", where, strerror(errno));
 		shift_failed = true;
 		return 1;
 	}
 	/* chown clears setuid and setgid bits, so put them back. */
 	if (!S_ISLNK(sb->st_mode) && (sb->st_mode & (S_ISUID | S_ISGID)))
-		if (chmod(path, sb->st_mode & 07777) < 0) {
+		if (fchmodat(dfd, name, sb->st_mode & 07777, 0) < 0) {
 			shift_failed = true;
 			return 1;
 		}
@@ -173,11 +181,23 @@ static int shift_cb(const char *path, const struct stat *sb, int type, struct FT
 
 static int shift_ownership(const char *dir)
 {
+	int rc;
+
 	shift_failed = false;
 	free(seen);
 	seen = NULL;
 	seen_cap = seen_len = 0;
-	nftw(dir, shift_cb, 32, FTW_PHYS | FTW_MOUNT);
+	rc = walk_tree(dir, shift_cb, NULL, MAX_TREE_DEPTH);
+	if (rc < 0) {
+		/* Not finishing the walk would leave files owned by the host's own ids. */
+		if (errno == ELOOP)
+			fprintf(stderr, "hullbox: the archive holds directories nested more than %d "
+					"levels deep; a root file system is never that deep\n",
+				MAX_TREE_DEPTH);
+		else
+			fprintf(stderr, "hullbox: cannot walk the unpacked files: %s\n", strerror(errno));
+		shift_failed = true;
+	}
 	free(seen);
 	seen = NULL;
 	return shift_failed ? -1 : 0;
@@ -282,11 +302,11 @@ usage:
 
 static uint64_t tree_size;
 
-static int size_cb(const char *path, const struct stat *sb, int type, struct FTW *f)
+static int size_cb(int dfd, const char *name, const struct stat *sb, void *ctx)
 {
-	(void)path;
-	(void)type;
-	(void)f;
+	(void)dfd;
+	(void)name;
+	(void)ctx;
 	if (S_ISREG(sb->st_mode))
 		tree_size += (uint64_t)sb->st_size;
 	return 0;
@@ -362,7 +382,7 @@ int cmd_images(int argc, char **argv)
 		for (int l = 0; l < img.nlayers; l++) {
 			char *p = layer_dir(img.layers[l]);
 
-			nftw(p, size_cb, 16, FTW_PHYS | FTW_MOUNT);
+			walk_tree(p, size_cb, NULL, MAX_TREE_DEPTH);
 			free(p);
 		}
 		human(tree_size, sz, sizeof(sz));

@@ -48,7 +48,9 @@ Be clear about these before depending on Hullbox for anything that matters.
 3. **Hullbox itself runs as root.** A bug in Hullbox (the monitor, the importer) is a
    bug in a root process. The code is small, uses bounded buffers and `openat2` for
    anything touching untrusted paths, and its parsing code runs under sanitizers in the
-   tests. It has not been fuzzed or audited by anyone else.
+   tests. The importer and the option parser are covered by seeded fuzzers
+   (`docs/testing.md`, section 8); that is not the same as an audit, and nobody else has
+   audited it.
 4. **Containers on the bridge can reach each other and the host.** There is no
    inter-container firewall; `hullbox0`'s address 10.88.0.1 is the host. A container can
    connect to a service listening on the host's all-interfaces address. Use `--net none`
@@ -94,4 +96,5 @@ leave out the details until a maintainer replies.
    host's services.
 5. Disk quotas (project quotas or a size-limited tmpfs layer).
 6. A rootless mode through `newuidmap` and `slirp4netns`.
-7. Fuzzing the importer and the option parser.
+7. ~~Fuzzing the importer and the option parser.~~ Done: seeded fuzzers run in CI (not
+   coverage-guided; a coverage-guided fuzzer would be the next step).
