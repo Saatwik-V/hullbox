@@ -19,7 +19,6 @@ p.add_argument("gif")
 p.add_argument("--fps", type=int, default=15)
 p.add_argument("--max-gap", type=float, default=1.0)
 p.add_argument("--font-size", type=int, default=17)
-p.add_argument("--gif-width", type=int, default=800)
 p.add_argument("--text", help="also write the final plain-text transcript here")
 a = p.parse_args()
 
@@ -168,7 +167,7 @@ subprocess.check_call(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "
                        "fps=30,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
                        "-movflags", "+faststart", os.path.join(tmp, "out.mp4")])
 pal = os.path.join(tmp, "pal.png")
-vf = "fps=12,scale=%d:-1:flags=lanczos" % a.gif_width
+vf = "fps=12,scale=800:-1:flags=lanczos"
 subprocess.check_call(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", lst, "-vf",
                        vf + ",palettegen=max_colors=96:stats_mode=diff", pal])
 subprocess.check_call(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", lst, "-i", pal,
