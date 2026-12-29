@@ -64,7 +64,11 @@ function inspectField(text, name) {
   const m = text.match(new RegExp('^' + name + '\\s+(.*)$', 'm'));
   return m ? m[1].trim() : null;
 }
-function lines(text) { return text.replace(/\n+$/, '').split('\n'); }
+function lines(text) {
+  let t = text;
+  while (t.endsWith('\n')) t = t.slice(0, -1);
+  return t.split('\n');
+}
 
 // ── 1. start ───────────────────────────────────────────────────────────────────────────────────────────────────────
 function initStart() {
@@ -73,8 +77,15 @@ function initStart() {
   const rows = lines(D.start.doctor.out).filter((l) => /\[ok\]|\[fail\]|\[warn\]/.test(l));
   const ul = $('#doctor-list');
   for (const l of rows) {
-    const m = l.match(/\[(\w+)\]\s+(.*?)(?:\s{2,}(.*))?$/);
-    const li = el('li', '', `<b>${m[1] === 'ok' ? 'ok' : esc(m[1])}</b><span>${esc(m[2])}${m[3] ? `<small>${esc(m[3])}</small>` : ''}</span>`);
+    const close = l.indexOf(']');
+    const status = l.slice(l.indexOf('[') + 1, close);
+    const rest = l.slice(close + 1).trim();
+    const gap = rest.indexOf('  ');
+    const li = document.createElement('li');
+    const b = document.createElement('b'); b.textContent = status;
+    const span = document.createElement('span'); span.textContent = gap === -1 ? rest : rest.slice(0, gap);
+    if (gap !== -1) { const small = document.createElement('small'); small.textContent = rest.slice(gap).trim(); span.append(small); }
+    li.append(b, span);
     ul.append(li);
   }
   $('#doctor-sum').textContent = `${rows.length} checks, all ${rows.every((l) => /\[ok\]/.test(l)) ? 'ok' : 'run'}`;
@@ -83,7 +94,11 @@ function initStart() {
   const term = $('#hello-term');
   const cmd = D.start.hello.cmd;
   let busy = false;
-  const idle = () => { term.innerHTML = `<span class="prompt">$</span> <span class="dim">${esc(cmd)}</span>`; };
+  const idle = () => {
+    const prompt = Object.assign(document.createElement('span'), { className: 'prompt', textContent: '$' });
+    const text = Object.assign(document.createElement('span'), { className: 'dim', textContent: cmd });
+    term.replaceChildren(prompt, ' ', text);
+  };
   idle();
   $('#hello-run').addEventListener('click', async () => {
     if (busy) return;
@@ -281,7 +296,8 @@ function initEscape() {
       if (changed && !reduced) { c.classList.remove('flip'); void c.offsetWidth; c.classList.add('flip'); }
     }
     const open = total - stopped;
-    $('#score').innerHTML = `${stopped} of ${total} stopped<small>${open} got through${open ? '' : '. None.'}</small>`;
+    const small = Object.assign(document.createElement('small'), { textContent: `${open} got through${open ? '' : '. None.'}` });
+    $('#score').replaceChildren(`${stopped} of ${total} stopped`, small);
     const bothOn = state.seccomp && state.apparmor;
     $('#escape-note').textContent = bothOn
       ? 'With everything on, one attempt succeeds: a raw socket, which Hullbox allows on purpose. Switch the layers off to see how much each one was holding back.'
@@ -426,8 +442,8 @@ function initTerminal() {
     }
     busy = false;
   }
-  runInTerminal = (cmd) => { run(cmd); };
-  form.addEventListener('submit', (e) => { e.preventDefault(); const v = input.value; input.value = ''; run(v); });
+  runInTerminal = (cmd) => { void run(cmd); };
+  form.addEventListener('submit', (e) => { e.preventDefault(); const v = input.value; input.value = ''; void run(v); });
   input.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowUp') { if (history.length) { hpos = Math.max(0, hpos - 1); input.value = history[hpos] || ''; } e.preventDefault(); }
     else if (e.key === 'ArrowDown') { hpos = Math.min(history.length, hpos + 1); input.value = history[hpos] || ''; e.preventDefault(); }
@@ -448,18 +464,31 @@ function initTerminal() {
 function initProof() {
   const m = D.meta;
   const runUrl = `https://github.com/${m.repo}/actions/runs/${m.run_id}`;
+  const text = (t) => document.createTextNode(t);
+  const big = (t) => Object.assign(document.createElement('span'), { className: 'big', textContent: t });
+  const link = (href, label, code) => {
+    const a = Object.assign(document.createElement('a'), { href });
+    if (code) a.append(Object.assign(document.createElement('code'), { textContent: label })); else a.textContent = label;
+    return a;
+  };
   const rows = [
-    ['Recorded', esc(m.recorded_at)],
-    ['By', `${esc(m.runner)}`],
-    ['Build', `<a href="${runUrl}">run ${esc(m.run_id)}</a>`],
-    ['Commit', `<a href="https://github.com/${m.repo}/commit/${m.commit}"><code>${esc(m.commit.slice(0, 10))}</code></a>`],
-    ['System', `${esc(m.os)}, kernel ${esc(m.kernel)}`],
-    ['System calls allowed', `<span class="big">${m.allow_list_calls}</span>`],
-    ['Lines of C', `<span class="big">${m.c_lines.toLocaleString('en-US')}</span>`],
-    ['Different commands recorded', `<span class="big">${index.size}</span>`],
+    ['Recorded', text(m.recorded_at)],
+    ['By', text(m.runner)],
+    ['Build', link(runUrl, `run ${m.run_id}`)],
+    ['Commit', link(`https://github.com/${m.repo}/commit/${m.commit}`, m.commit.slice(0, 10), true)],
+    ['System', text(`${m.os}, kernel ${m.kernel}`)],
+    ['System calls allowed', big(String(m.allow_list_calls))],
+    ['Lines of C', big(m.c_lines.toLocaleString('en-US'))],
+    ['Different commands recorded', big(String(index.size))],
   ];
-  $('#facts').innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
+  const facts = $('#facts');
+  facts.replaceChildren();
+  for (const [k, v] of rows) {
+    const dt = document.createElement('dt'); dt.textContent = k;
+    const dd = document.createElement('dd'); dd.append(v);
+    facts.append(dt, dd);
+  }
   $('#run-link').href = runUrl;
 }
 
-main();
+void main();
