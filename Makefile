@@ -32,6 +32,10 @@ static: $(SRC) $(HDR) $(INC) | build
 build/probe: tests/probe.c | build
 	$(CC) $(CFLAGS) $(WARN) -static -o $@ $<
 
+# The browser lab's attempts, run inside containers (tools/lab/).
+build/attack: tools/lab/attack.c | build
+	$(CC) $(CFLAGS) $(WARN) -static -o $@ $<
+
 build/test_util: tests/test_util.c src/util.c src/state.c src/hullbox.h | build
 	$(CC) -O1 -g $(WARN) -fsanitize=address,undefined -Isrc -o $@ tests/test_util.c src/util.c src/state.c
 

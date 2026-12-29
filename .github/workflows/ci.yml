@@ -124,3 +124,36 @@ jobs:
             exit 1
           fi
           echo "::notice title=demo recording::published to the demo-media branch"
+
+  lab-recording:
+    name: record the runs behind the browser lab (real containers on the runner)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential iproute2 nftables busybox-static curl python3 procps
+
+      - name: Build and import the lab images
+        run: |
+          make CFLAGS="-O2 -g -Werror" build/hullbox build/probe build/attack
+          tools/mkimage-busybox.sh busybox.tar
+          tools/lab/mkimage.sh lab.tar
+          sudo ./build/hullbox import busybox.tar busybox
+          sudo ./build/hullbox import lab.tar lab
+
+      - name: Record the runs
+        # Real commands, as root, with their real output. web/lab.json is what the browser lab replays.
+        run: |
+          sudo env "GITHUB_RUN_ID=$GITHUB_RUN_ID" "GITHUB_SHA=$GITHUB_SHA" "GITHUB_REPOSITORY=$GITHUB_REPOSITORY" \
+            "GITHUB_RUNNER_LABEL=a GitHub Actions ubuntu-24.04 runner" \
+            python3 tools/lab/record.py lab.json --print
+          sudo chown "$(id -u):$(id -g)" lab.json
+
+      - name: Keep the recording as a build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lab-recording
+          path: lab.json
