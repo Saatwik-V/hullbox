@@ -28,7 +28,34 @@ https://github.com/user-attachments/assets/f486c296-680b-46f4-a8fe-c42e36d993a9
 
 https://github.com/user-attachments/assets/1bbee043-f5de-4fc1-af7f-2fffc8710be3
 
-<sub>About 50 seconds, recorded by CI on a GitHub Actions Ubuntu 24.04 runner: the commands in [tools/demo/session.txt](tools/demo/session.txt) run for real as root, and the output is rendered to video and to an [animated image](https://raw.githubusercontent.com/Saatwik-V/hullbox/demo-media/hullbox-demo.gif). It shows root inside a container mapped to host uid 100000, a published port, containers that cannot reach each other until linked, a blocked `mount`, and an out-of-memory kill. The [latest CI runs on `main`](https://github.com/Saatwik-V/hullbox/actions/workflows/ci.yml?query=branch%3Amain) show the 184 checks passing. Every push to `main` records a fresh one onto the [demo-media branch](https://github.com/Saatwik-V/hullbox/tree/demo-media), together with a note of the CI run that made it. Hullbox is a command-line tool, so this recording is its demo; there is no browser version to host.</sub>
+<sub>About 50 seconds, recorded by CI on a GitHub Actions Ubuntu 24.04 runner: the commands in [tools/demo/session.txt](tools/demo/session.txt) run for real as root, and the output is rendered to video and to an [animated image](https://raw.githubusercontent.com/Saatwik-V/hullbox/demo-media/hullbox-demo.gif). It shows root inside a container mapped to host uid 100000, a published port, containers that cannot reach each other until linked, a blocked `mount`, and an out-of-memory kill. The [latest CI runs on `main`](https://github.com/Saatwik-V/hullbox/actions/workflows/ci.yml?query=branch%3Amain) show the 184 checks passing. Every push to `main` records a fresh one onto the [demo-media branch](https://github.com/Saatwik-V/hullbox/tree/demo-media), together with a note of the CI run that made it. Hullbox needs a real Linux kernel, so it cannot run inside a web page. The [lab](#try-the-lab-in-your-browser) below replays recordings like this one.</sub>
+
+## Try the lab in your browser
+
+**Live: [https://hullbox-lab.vercel.app](https://hullbox-lab.vercel.app)**
+
+Hullbox cannot run inside a browser tab: it needs a real Linux kernel to create namespaces. So the lab does not pretend. CI runs the real binary on a GitHub Actions Ubuntu 24.04 runner, records every attempt, and the page replays those recordings. Each answer is a recorded run, not an emulation.
+
+https://github.com/user-attachments/assets/35f9bb97-b4bd-4469-8e17-f818a50063fa
+
+<sub>About 40 seconds, a screen recording of the live lab: open the container and its five walls, compare host and container, switch the seccomp filter and AppArmor off and watch attempts start to work, set limits and see the kernel kill the program, run commands in the terminal, then the proof section.</sub>
+
+| Section | What you do | What is behind it |
+| --- | --- | --- |
+| Start | Click the five walls of the container | A recorded `hullbox run` and `doctor` |
+| Isolation | Ask the host and the container the same 8 questions | Recorded output from both sides |
+| Escape | Turn the seccomp filter and AppArmor on and off over 15 attempts | 4 real runs per attempt: both on, seccomp off, AppArmor off, both off |
+| Limits | Move memory, process and CPU sliders | Recorded runs: killed at 64 MB or less, a fork bomb stopped by `--pids`, CPU time at each share |
+| Terminal | Type commands | 96 recorded commands; an unknown command says so instead of being guessed |
+| Proof | See where it all came from | The run id, commit, kernel and a link to the Actions run |
+
+Some answers are not the comforting ones, and the lab shows them. A raw packet socket is granted in every setting because Docker's default allows it too. `io_uring` and a nested user namespace are only granted with the seccomp filter off.
+
+<img src="docs/img/lab-3esc2.webp" width="100%" alt="The Escape section: two switches for the system-call filter and AppArmor, and 15 attempt cards, 12 of 15 stopped">
+
+<img src="docs/img/lab-5term.webp" width="100%" alt="The Terminal section replaying recorded commands, including a refused rm -rf /">
+
+How it is made: `tools/lab/attack.c` is the attempt program, `tools/lab/mkimage.sh` builds a small image with it, and `tools/lab/record.py` runs every attempt four ways and writes `lab.json`. The `lab-recording` job in CI does that on every push to `main`, and `web/` is plain HTML, CSS and JavaScript with no build step. `node --test web/tests/lab.test.mjs` and `node web/tests/compare.mjs` check that the page's numbers match the recording.
 
 ## What it does
 

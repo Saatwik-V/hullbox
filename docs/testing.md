@@ -200,3 +200,14 @@ Honesty matters more than a long list. This is what has actually been run.
 * The CI workflow runs on x86-64 only; arm64 is cross-compiled but not executed there.
 * Performance has not been measured. Starting a container takes tens of milliseconds
   natively, but there are no benchmarks to quote.
+
+## The browser lab
+
+`web/` is a static page that replays real runs recorded by CI (`tools/lab/record.py` writes `lab.json`). Two checks keep it honest:
+
+| Check | What it does |
+| --- | --- |
+| `node --test web/tests/lab.test.mjs` | 7 tests on the recording and the page logic: all 15 attempts present in all 4 runs, toggles pick the right run, limits pick the right run, unknown terminal commands are not guessed |
+| `node web/tests/compare.mjs lab.json web/lab.json` | The recording CI just made must equal the copy the page ships with, so the page cannot drift from the evidence |
+
+The page needs no kernel, which is why it can be hosted for free. It shows what the real binary did on one kernel (Ubuntu 24.04, 7.0.0-1018-aws at the time of writing), not what it would do on yours.
