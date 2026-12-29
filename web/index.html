@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hullbox: a Linux container runtime written in C, shown from real runs</title>
+  <meta name="description" content="Open the walls of a container. Compare the host with the inside, switch the system-call filter and AppArmor off one at a time, and watch real recorded runs of Hullbox, a container runtime written in C.">
+  <meta name="theme-color" content="#121b24">
+  <meta property="og:title" content="Hullbox: take a container apart">
+  <meta property="og:description" content="Real runs of a container runtime written in C, recorded on GitHub Actions: isolation, escape attempts with each layer switched off, and resource limits.">
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body data-title="Hullbox">
+  <a class="skip" href="#st-terminal">Skip to the terminal</a>
+
+  <header class="bar">
+    <a class="brand" href="#start" aria-label="Hullbox, back to the start">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="2" y="7" width="28" height="18" rx="2"/><path d="M8 7v18M12 7v18M16 7v18M20 7v18M24 7v18"/></svg>
+      <span>Hullbox</span>
+    </a>
+    <nav id="tabs" aria-label="Sections"></nav>
+    <div class="bar-r">
+      <button type="button" id="tour-btn" class="btn ghost small">Guide me</button>
+      <a class="link" href="https://github.com/Saatwik-V/hullbox">GitHub</a>
+    </div>
+  </header>
+
+  <main>
+    <!-- 1. START -->
+    <section class="stage" id="st-start" aria-labelledby="h-start">
+      <div class="split start">
+        <div class="copy">
+          <h1 id="h-start">A container is a process with walls around it.</h1>
+          <p class="lead">Hullbox is a Linux container runtime written in C, about <span id="c-lines">5,500</span> lines, no libraries. This page replays real runs of it. Press the button to run one.</p>
+          <div class="card runbox" id="runbox">
+            <div class="term-h"><i></i><i></i><i></i><b>runner</b></div>
+            <pre class="term" id="hello-term" aria-live="polite"><span class="prompt">$</span> <span id="hello-cmd"></span></pre>
+            <div class="runbar">
+              <button type="button" class="btn primary" id="hello-run">Run it</button>
+              <span class="hint" id="hello-note">A recording of a real run, replayed.</span>
+            </div>
+          </div>
+          <details class="card doctor" id="doctor">
+            <summary>What the machine had to offer <small id="doctor-sum"></small></summary>
+            <ul id="doctor-list"></ul>
+          </details>
+        </div>
+        <div class="ship" id="ship">
+          <figure>
+            <svg id="box" viewBox="0 0 440 340" role="img" aria-label="A shipping container with five walls. Click a wall to read what it does."></svg>
+            <figcaption>Click a wall</figcaption>
+          </figure>
+          <div class="card wall-info" id="wall-info" aria-live="polite"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. ISOLATION -->
+    <section class="stage" id="st-isolation" aria-labelledby="h-isolation" hidden>
+      <h2 id="h-isolation">Same machine, two views</h2>
+      <p class="lead">Pick a question. The left side is the host asked directly. The right side is a Hullbox container asked the same thing. Both outputs are real.</p>
+      <div class="chips" id="views-chips" role="tablist" aria-label="Questions"></div>
+      <div class="vs">
+        <div class="pane host"><div class="pane-h"><b>Host</b><span>the runner machine</span></div><pre class="term" id="v-host" aria-live="polite"></pre></div>
+        <div class="pane box"><div class="pane-h"><b>Container</b><span>inside Hullbox</span></div><pre class="term" id="v-box" aria-live="polite"></pre></div>
+      </div>
+      <p class="verdict" id="v-verdict" aria-live="polite"></p>
+    </section>
+
+    <!-- 3. ESCAPE -->
+    <section class="stage" id="st-escape" aria-labelledby="h-escape" hidden>
+      <h2 id="h-escape">Try to get out</h2>
+      <p class="lead">Fifteen harmless attempts, run inside a container. Turn the two protection layers off and see which ones start to work. Every combination below is a separate real run.</p>
+      <div class="switches" id="switches">
+        <button type="button" class="sw" id="sw-seccomp" role="switch" aria-checked="true"><span class="knob"></span><b>System-call filter</b><small>seccomp allow-list</small></button>
+        <button type="button" class="sw" id="sw-apparmor" role="switch" aria-checked="true"><span class="knob"></span><b>AppArmor</b><small>second wall</small></button>
+        <div class="score" id="score" aria-live="polite"></div>
+      </div>
+      <div class="attempts" id="attempts"></div>
+      <p class="note" id="escape-note"></p>
+    </section>
+
+    <!-- 4. LIMITS -->
+    <section class="stage" id="st-limits" aria-labelledby="h-limits" hidden>
+      <h2 id="h-limits">Put a ceiling on it</h2>
+      <p class="lead">Each slider picks one of the recorded runs. Memory, process count and CPU share are set with one flag each.</p>
+      <div class="limits">
+        <div class="card lim" id="lim-mem">
+          <div class="lim-h"><b>Memory</b><code id="mem-flag"></code></div>
+          <p class="lim-q">A program asks for 100 MB.</p>
+          <label class="range"><span class="sr">Memory limit</span><input type="range" id="mem-range" min="0" max="4" step="1" value="1"></label>
+          <div class="ticks" id="mem-ticks"></div>
+          <div class="meter" id="mem-meter"><div class="fill" id="mem-fill"></div><div class="want" id="mem-want"></div></div>
+          <p class="legend" id="mem-legend"></p>
+          <p class="result" id="mem-result" aria-live="polite"></p>
+          <details class="more"><summary>Show hullbox inspect</summary><pre class="term" id="mem-inspect"></pre></details>
+        </div>
+        <div class="card lim" id="lim-pids">
+          <div class="lim-h"><b>Processes</b><code id="pid-flag"></code></div>
+          <p class="lim-q">A fork bomb tries to start 600.</p>
+          <label class="range"><span class="sr">Process limit</span><input type="range" id="pid-range" min="0" max="2" step="1" value="1"></label>
+          <div class="ticks" id="pid-ticks"></div>
+          <div class="dots-grid" id="pid-dots" aria-hidden="true"></div>
+          <p class="result" id="pid-result" aria-live="polite"></p>
+        </div>
+        <div class="card lim" id="lim-cpu">
+          <div class="lim-h"><b>CPU share</b><code id="cpu-flag"></code></div>
+          <p class="lim-q">The same counting loop every time.</p>
+          <label class="range"><span class="sr">CPU limit</span><input type="range" id="cpu-range" min="0" max="3" step="1" value="1"></label>
+          <div class="ticks" id="cpu-ticks"></div>
+          <div class="race" id="cpu-race" aria-hidden="true"></div>
+          <p class="result" id="cpu-result" aria-live="polite"></p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. TERMINAL -->
+    <section class="stage" id="st-terminal" aria-labelledby="h-terminal" hidden>
+      <h2 id="h-terminal">Type a command</h2>
+      <p class="lead">This terminal replays the commands that were really run on the build machine. Type one, or click a suggestion. Anything else is not guessed at.</p>
+      <div class="card termcard">
+        <div class="term-h"><i></i><i></i><i></i><b>hullbox</b><span id="term-count"></span></div>
+        <div class="term screen no-arrows" id="screen" role="log" aria-live="polite"></div>
+        <form id="term-form" class="term-in" autocomplete="off"><label for="term-input" class="prompt">$</label><input id="term-input" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="hullbox run --rm busybox echo hello"><button class="btn primary small" type="submit">Run</button></form>
+      </div>
+      <div class="sugg" id="sugg" aria-label="Recorded commands"></div>
+    </section>
+
+    <!-- 6. PROOF -->
+    <section class="stage" id="st-proof" aria-labelledby="h-proof" hidden>
+      <h2 id="h-proof">What this page is</h2>
+      <p class="lead">Hullbox needs a real Linux kernel, so it cannot run inside a browser tab. These are recordings of real runs, made by the project's own build on GitHub.</p>
+      <div class="proof">
+        <dl class="card facts" id="facts"></dl>
+        <div class="card honest">
+          <h3>Recorded, not emulated</h3>
+          <ul>
+            <li>Every output on this page came from a Hullbox container on a GitHub Actions machine, saved to <code>lab.json</code>.</li>
+            <li>Your clicks choose which recording to show. Nothing here is computed to look right.</li>
+            <li>On every build, a fresh recording is made and compared with <code>lab.json</code>. If an escape attempt or a limit behaves differently, the build fails.</li>
+          </ul>
+          <h3>Run it yourself</h3>
+          <pre class="term" id="howto"><span class="prompt">$</span> git clone https://github.com/Saatwik-V/hullbox
+<span class="prompt">$</span> cd hullbox &amp;&amp; make
+<span class="prompt">$</span> sudo ./build/hullbox doctor</pre>
+          <p class="links"><a class="btn primary" href="https://github.com/Saatwik-V/hullbox">Source on GitHub</a><a class="btn ghost" id="run-link" href="https://github.com/Saatwik-V/hullbox/actions">The build that made this</a></p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <nav class="pager" aria-label="Previous and next section">
+    <button type="button" id="pg-back" class="btn ghost"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span>Back</span></button>
+    <div class="mid"><div class="dots" id="pg-dots" aria-hidden="true"></div><span id="pg-count"></span></div>
+    <button type="button" id="pg-next" class="btn primary"><span>Next</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+  </nav>
+
+  <noscript><p class="noscript">This page replays recorded runs and needs JavaScript. The source and the recordings are on GitHub.</p></noscript>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

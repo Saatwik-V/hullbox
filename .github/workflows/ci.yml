@@ -157,3 +157,9 @@ jobs:
         with:
           name: lab-recording
           path: lab.json
+
+      - name: Check the browser lab against this recording
+        # web/lab.json is what the page replays. If a security outcome or a limit behaves differently now, the page would be lying.
+        run: |
+          node --test web/tests/lab.test.mjs
+          node web/tests/compare.mjs lab.json web/lab.json
