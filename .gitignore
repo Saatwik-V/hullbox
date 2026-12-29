@@ -21,3 +21,4 @@ core.*
 fuzz-failures/
 busybox.tar
 .demo-bin/
+__pycache__/
