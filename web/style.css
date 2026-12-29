@@ -250,3 +250,6 @@ input[type='range'] { width: 100%; accent-color: var(--red); height: 28px; margi
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Horizontal finger drags are the section swipe (ui/chrome.js), not the browser's own overscroll navigation. Elements that scroll sideways keep working. */
+body { touch-action: pan-y pinch-zoom; }

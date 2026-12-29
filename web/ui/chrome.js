@@ -12,14 +12,16 @@ export function createChrome({ stages, onShow = () => {} }) {
   const pager = { back: $('#pg-back'), next: $('#pg-next'), count: $('#pg-count'), dots: $('#pg-dots') };
   let index = -1;
   let busy = false;
+  const trail = []; // the sections in history order, so Back and swipe-right can really go back instead of piling up entries
 
   tabs.innerHTML = stages.map((s) => `<a class="tab" href="#${s.id}" data-id="${s.id}">${s.label}</a>`).join('');
   pager.dots.innerHTML = stages.map(() => '<i></i>').join('');
 
-  function show(id, { focus = true } = {}) {
+  function show(id, { focus = true, push = true } = {}) {
     const to = stages.findIndex((s) => s.id === id);
     if (to === -1 || to === index) return;
     const from = index >= 0 ? stages[index].id : null;
+    const first = index < 0;
     index = to;
     for (const s of stages) {
       const el = document.getElementById('st-' + s.id);
@@ -40,18 +42,34 @@ export function createChrome({ stages, onShow = () => {} }) {
     pager.back.querySelector('span').textContent = prev ? prev.label : 'Back';
     pager.next.disabled = !next;
     pager.next.querySelector('span').textContent = next ? `Next: ${next.label}` : 'The end';
-    if (location.hash !== '#' + id) history.replaceState(null, '', '#' + id);
+    // One history entry per section: the browser's Back button, a two-finger swipe back on a touchpad and the phone's back gesture
+    // step to the previous section, and from the first one they go to the page before this one.
+    if (location.hash !== '#' + id) {
+      const replace = first || !push;
+      history[replace ? 'replaceState' : 'pushState'](null, '', '#' + id);
+      if (replace && trail.length) trail[trail.length - 1] = id; else trail.push(id);
+    } else if (!trail.length) trail.push(id);
     document.title = `${stages[to].label} · ${document.body.dataset.title || ''}`.replace(/ · $/, '');
     window.scrollTo(0, 0);
     if (focus) { const h = $('h1, h2', document.getElementById('st-' + id)); if (h) { h.setAttribute('tabindex', '-1'); h.focus({ preventScroll: true }); } }
     onShow(id, from);
   }
 
-  const go = (d) => { const s = stages[index + d]; if (s) show(s.id); };
+  const go = (d) => {
+    const s = stages[index + d];
+    if (!s) return;
+    if (d < 0 && trail[trail.length - 2] === s.id) history.back(); else show(s.id);
+  };
+  const onNav = () => {
+    const id = location.hash.slice(1);
+    if (trail[trail.length - 2] === id) trail.pop(); else if (trail[trail.length - 1] !== id) trail.push(id);
+    show(id, { focus: false });
+  };
   pager.back.addEventListener('click', () => go(-1));
   pager.next.addEventListener('click', () => go(1));
   tabs.addEventListener('click', (e) => { const a = e.target.closest('a[data-id]'); if (a) { e.preventDefault(); show(a.dataset.id); } });
-  addEventListener('hashchange', () => show(location.hash.slice(1), { focus: false }));
+  addEventListener('hashchange', onNav);
+  addEventListener('popstate', onNav);
   addEventListener('keydown', (e) => {
     if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || tourOpen()) return;
     const t = e.target;
@@ -59,6 +77,42 @@ export function createChrome({ stages, onShow = () => {} }) {
     if (e.key === 'ArrowRight') { go(1); e.preventDefault(); }
     else if (e.key === 'ArrowLeft') { go(-1); e.preventDefault(); }
   });
+
+  // Swipe on a touch screen: finger to the right goes back, finger to the left goes on. Ignored on controls, canvases and anything that scrolls sideways.
+  let sw = null;
+  const scrollsSideways = (el) => { for (let n = el; n && n !== document.body; n = n.parentElement) { const cs = getComputedStyle(n); if (/(auto|scroll)/.test(cs.overflowX) && n.scrollWidth > n.clientWidth + 2) return true; } return false; };
+  addEventListener('touchstart', (e) => {
+    sw = null;
+    if (e.touches.length !== 1 || tourOpen()) return;
+    const t = e.target;
+    if (t.closest?.('input, textarea, select, canvas, [contenteditable], .no-arrows, .no-swipe') || scrollsSideways(t)) return;
+    sw = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() };
+  }, { passive: true });
+  addEventListener('touchend', (e) => {
+    if (!sw) return;
+    const c = e.changedTouches[0];
+    const dx = c.clientX - sw.x, dy = c.clientY - sw.y, quick = Date.now() - sw.t < 800;
+    sw = null;
+    if (quick && Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.6) { if (dx > 0 && index === 0) { if (history.length > 1) history.back(); } else go(dx > 0 ? -1 : 1); }
+  }, { passive: true });
+
+  // Two fingers dragged sideways on a touchpad (it arrives as horizontal wheel events): to the right goes back, to the left goes on.
+  // At the first section, going back leaves for the page before this one. The browser's own swipe-to-navigate is told to stand aside.
+  let wx = 0, wLast = 0, wLock = 0;
+  addEventListener('wheel', (e) => {
+    if (e.ctrlKey || tourOpen() || Math.abs(e.deltaX) <= Math.abs(e.deltaY) * 1.2) return;
+    if (e.target.closest?.('input, textarea, select, canvas, .no-swipe') || scrollsSideways(e.target)) return;
+    e.preventDefault();
+    const now = Date.now();
+    if (now - wLast > 220) wx = 0;            // a new gesture
+    wLast = now;
+    if (now < wLock) return;                  // the tail of the last gesture
+    wx += e.deltaX;
+    if (Math.abs(wx) < 80) return;
+    const dir = wx < 0 ? -1 : 1;
+    wx = 0; wLock = now + 700;
+    if (dir < 0 && index === 0) { if (history.length > 1) history.back(); } else go(dir);
+  }, { passive: false });
 
   const start = stages.some((s) => s.id === location.hash.slice(1)) ? location.hash.slice(1) : stages[0].id;
   show(start, { focus: false });
@@ -116,7 +170,7 @@ export function startTour(steps, chrome) {
   }
   function render() {
     const s = steps[i];
-    if (s.stage) chrome.show(s.stage, { focus: false });
+    if (s.stage) chrome.show(s.stage, { focus: false, push: false });
     pop.innerHTML = `<p class="tour-step">${i + 1} of ${steps.length}</p><h2 id="tour-title">${s.title}</h2><p>${s.text}</p>
       <div class="tour-actions"><button type="button" class="btn ghost" data-t="skip">Skip</button><span></span>
       <button type="button" class="btn ghost" data-t="back" ${i === 0 ? 'disabled' : ''}>Back</button>
