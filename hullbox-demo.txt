@@ -25,22 +25,22 @@ probe                    1       3.0M      /bin/sh
 runner:hullbox# # root inside the container is an unprivileged user on the host
 runner:hullbox# hullbox run --rm busybox sh -c 'id; hostname; ps'
 uid=0(root) gid=0(root)
-e1a37d531405
+bdb1087e36de
 PID   USER     COMMAND
-    1 root     hullbox-init e1a37d531405
+    1 root     hullbox-init bdb1087e36de
     2 root     {ps} sh -c id; hostname; ps
 runner:hullbox# hullbox run -d --name web -p 8080:80 --memory 64m --pids 100 busybox sh -c 'echo hello from hu
 llbox > /index.html; exec httpd -f -p 80 -h /'
-fab57b6305b5
+b924682405f7
 runner:hullbox# curl -s http://127.0.0.1:8080/
 hello from hullbox
 runner:hullbox# hullbox inspect web | grep -E 'init pid|apparmor|limits|ports'
-init pid     5328 (host view; uid 100000 on the host, 0 inside)
+init pid     5327 (host view; uid 100000 on the host, 0 inside)
 apparmor     hullbox-51c6eaf1
 ports        8080:80 (host:container)
 runner:hullbox# ps -o uid,pid,args -C httpd
   UID     PID COMMAND
-100000   5363 httpd -f -p 80 -h /
+100000   5353 httpd -f -p 80 -h /
 runner:hullbox# # containers cannot reach each other unless you link them
 runner:hullbox# IP=$(hullbox inspect web | awk '/^ip /{print $2}'); echo web is at $IP
 web is at 10.88.0.2
@@ -51,19 +51,19 @@ PING 10.88.0.2 (10.88.0.2): 56 data bytes
 1 packets transmitted, 0 packets received, 100% packet loss
 runner:hullbox# hullbox run --rm --link web busybox ping -c1 -W1 $IP
 PING 10.88.0.2 (10.88.0.2): 56 data bytes
-64 bytes from 10.88.0.2: seq=0 ttl=64 time=0.116 ms
+64 bytes from 10.88.0.2: seq=0 ttl=64 time=0.075 ms
 
 --- 10.88.0.2 ping statistics ---
 1 packets transmitted, 1 packets received, 0% packet loss
-round-trip min/avg/max = 0.116/0.116/0.116 ms
+round-trip min/avg/max = 0.075/0.075/0.075 ms
 runner:hullbox# # limits and filters are enforced by the kernel
 runner:hullbox# hullbox run --rm busybox mount -t tmpfs none /mnt
 mount: permission denied (are you root?)
 runner:hullbox# hullbox run --name hog --memory 32m probe /bin/probe memhog 200
 runner:hullbox# hullbox ps -a | cut -c1-110
 ID            NAME             IMAGE          STATUS                   IP          MEMORY             COMMAND
-fab57b6305b5  web              busybox        running                  10.88.0.2   280.0K / 64.0M     sh -c ec
-e430a506a85f  hog              probe          exited (137, out of memory) 10.88.0.3   -                  /bin/
+b924682405f7  web              busybox        running                  10.88.0.2   284.0K / 64.0M     sh -c ec
+9dd5f25d8d3b  hog              probe          exited (137, out of memory) 10.88.0.3   -                  /bin/
 runner:hullbox# hullbox stop web && hullbox rm web hog
 web
 web
