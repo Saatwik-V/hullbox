@@ -7,7 +7,7 @@ set -euo pipefail
 out=${1:?usage: mkimage.sh OUTPUT.tar}
 here=$(cd "$(dirname "$0")" && pwd)
 root=$here/../..
-for p in probe attack; do [ -x "$root/build/$p" ] || { echo "build it first: make build/$p" >&2; exit 1; }; done
+for p in probe attack; do [[ -x "$root/build/$p" ]] || { echo "build it first: make build/$p" >&2; exit 1; }; done
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 "$root/tools/mkimage-busybox.sh" "$work/busybox.tar" >/dev/null

@@ -6,7 +6,7 @@ Usage: sudo python3 tools/lab/record.py OUT.json [--hullbox build/hullbox]
 
 The lab in the browser replays this file. Nothing in it is typed by hand: if a command prints
 something, it is because it printed it here. The same attempts are made with the system-call
-filter and with AppArmor switched off, so the page can show which layer stopped each one.
+filter, with AppArmor and with both switched off, so the page can show which layer stopped each one.
 """
 import argparse, json, os, re, shlex, subprocess, sys, time, shutil, base64
 
@@ -16,7 +16,18 @@ ap.add_argument("--hullbox", default="build/hullbox")
 ap.add_argument("--print", action="store_true", help="also print the JSON between markers (for the CI log)")
 args = ap.parse_args()
 
-HB = os.path.abspath(args.hullbox)
+
+def inside_cwd(path):
+    """The files this tool reads and writes are the repository's own: refuse any other place."""
+    full = os.path.realpath(path)
+    root = os.path.realpath(os.getcwd())
+    if full != root and not full.startswith(root + os.sep):
+        sys.exit("refusing a path outside the current directory: %s" % path)
+    return full
+
+
+OUT = inside_cwd(args.out)
+HB = inside_cwd(args.hullbox)
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 MAX_OUT = 3500
 
@@ -28,11 +39,11 @@ def clean(text):
     return text.rstrip("\n")
 
 
-def sh(display, argv=None, timeout=60, shell=False):
+def sh(display, argv, timeout=60):
     """Runs one command for real and returns what it printed. `display` is how the page shows it."""
     t0 = time.time()
     try:
-        p = subprocess.run(argv if argv is not None else display, shell=shell, capture_output=True, timeout=timeout,
+        p = subprocess.run(argv, capture_output=True, timeout=timeout,
                            text=True, errors="replace", stdin=subprocess.DEVNULL)
         out = (p.stdout or "") + (p.stderr or "")
         code = p.returncode
@@ -123,7 +134,8 @@ escapes = []
 for name, title, arg in attempts:
     cmd = ["/bin/attack", name] + ([arg] if arg else [])
     entry = {"id": name, "title": title, "runs": {}}
-    for label, flags in (("all-on", []), ("seccomp-off", ["--seccomp", "off"]), ("apparmor-off", ["--apparmor", "off"])):
+    for label, flags in (("all-on", []), ("seccomp-off", ["--seccomp", "off"]), ("apparmor-off", ["--apparmor", "off"]),
+                         ("both-off", ["--seccomp", "off", "--apparmor", "off"])):
         r = run(flags, "lab", cmd)
         r["flags"] = " ".join(flags)
         entry["runs"][label] = r
@@ -185,11 +197,11 @@ data["terminal"] = terminal
 
 host_sleep.kill()
 os.remove(secret)
-with open(args.out, "w") as f:
+with open(OUT, "w") as f:
     json.dump(data, f, indent=1)
-print("wrote", args.out, "(%d bytes)" % os.path.getsize(args.out))
+print("wrote", OUT, "(%d bytes)" % os.path.getsize(OUT))
 if args.print:
-    blob = base64.b64encode(open(args.out, "rb").read()).decode()
+    blob = base64.b64encode(open(OUT, "rb").read()).decode()
     print("LABDATA-BEGIN")
     for i in range(0, len(blob), 3000):
         print(blob[i:i + 3000])
