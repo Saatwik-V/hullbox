@@ -237,7 +237,7 @@ function initIsolation() {
     await Promise.all([paint(hostEl, v.host), paint(boxEl, v.container)]);
     if (my === token) verdict.innerHTML = VERDICTS[id] || '';
   }
-  select(D.views[0].id);
+  void select(D.views[0].id);
 }
 
 // ── 3. escape ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -340,7 +340,7 @@ function initLimits() {
     const m = mem[+$('#mem-range').value];
     $('#mem-flag').textContent = `--memory ${m.limit_mb}m`;
     const dead = m.code === 137;
-    const peak = parseFloat((inspectField(m.inspect, 'memory peak') || '0').replace(/M$/, ''));
+    const peak = Number.parseFloat((inspectField(m.inspect, 'memory peak') || '0').replace(/M$/, ''));
     const used = dead ? m.limit_mb : peak;
     meter.classList.toggle('dead', dead);
     $('#mem-fill').style.width = (used / scale) * 100 + '%';
